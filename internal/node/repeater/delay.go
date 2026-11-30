@@ -39,7 +39,7 @@ func (r *Repeater) rxDelay(pkt *meshcore.Packet, packetLen int, airtimeMs uint32
 		// A strong packet scores past 0.85 and comes out negative, which means no delay; added to the hold it would shorten it.
 		d = max(0, time.Duration((math.Pow(base, 0.85-score)-1)*float64(airtimeMs))*time.Millisecond)
 	}
-	if r.hasDedupe && !peer && !cfg.IsFwdDisabled() {
+	if r.hasDedupe && !peer && !r.fromDedupePeer(pkt) && !cfg.IsFwdDisabled() {
 		d += time.Duration(cfg.DedupeHoldOr() * float64(airtimeMs) * float64(time.Millisecond))
 	}
 	return d

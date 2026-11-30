@@ -284,8 +284,8 @@ radio/connection change still restarts everything (modem reconnect);
 - **Relay peers are `repeater.relay_peers`** (JSON `[{pubkey, mode}]`, mode `ignore` or
   `dedupe`, full 64-hex keys) with `repeater.dedupe_hold` (airtimes, NULL = 4, 4-20: less lets a
   firmware repeater at its default txdelay relay after the hold ends). They save with the rest of
-  the relay policy through `PUT /api/config/repeater/relay`, which replaces the whole list and
-  restarts the node, so the repeater parses the list once at start. What they do on the air is in
+  the relay policy through `PUT /api/config/repeater/relay`, which replaces the whole list (`relayPeers` is
+  required, 422 without it, and `[]` clears it) and restarts the node, so the repeater parses the list once at start. What they do on the air is in
   [firmware-protocol.md](./firmware-protocol.md).
 - **DM acceptance is `companions.dm_policy`** (`contacts` | `allowlist` |
   `anyone`, default `contacts`) with `companions.dm_allow` holding the

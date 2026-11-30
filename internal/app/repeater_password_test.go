@@ -161,7 +161,7 @@ func TestRepeaterFloodScopeIsOwnRegion(t *testing.T) {
 	if err := b.SetRepeaterRegionFlood(ctx, "nz", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.UpdateRepeaterRelay(ctx, api.RepeaterRelayInput{}); err != nil {
+	if err := b.UpdateRepeaterRelay(ctx, api.RepeaterRelayInput{RelayPeers: &[]store.RepeaterRelayPeer{}}); err != nil {
 		t.Fatal(err)
 	}
 	if rep, err = b.db.Repeater.Get(ctx); err != nil {
