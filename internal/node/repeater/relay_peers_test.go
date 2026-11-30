@@ -148,9 +148,22 @@ func TestRxDelay_DedupeHold(t *testing.T) {
 		{"dedupe peer's own advert skips the hold", mk(config.RepeaterConfig{}, main), peerAdvert(main.PubKey), 0},
 		{"no hold when forwarding is off", mk(config.RepeaterConfig{DisableFwd: &off}, main), floodVia(1, 0x55), 0},
 	} {
-		if got := tc.r.rxDelay(tc.pkt, 40, air); got != tc.want {
-			t.Errorf("%s: rxDelay = %v, want %v", tc.name, got, tc.want)
+		if got := tc.r.rxDelay(tc.pkt, 40, air) + tc.r.rxHold(tc.pkt, 40, air); got != tc.want {
+			t.Errorf("%s: rxDelay + rxHold = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// The hold must stay out of rxDelay, which the library floors and caps; a 40 ms hold is under its 50 ms floor.
+func TestRxHold_SeparateFromRxDelay(t *testing.T) {
+	r := &Repeater{sf: 7}
+	r.relayPeers, r.hasDedupe = parseRelayPeers([]config.RelayPeer{{PubKey: peerKey(0xAB), Mode: config.RelayPeerDedupe}})
+	pkt := floodVia(1, 0x55)
+	if got := r.rxDelay(pkt, 40, 10); got != 0 {
+		t.Errorf("rxDelay = %v with base 0, want 0: the hold belongs in rxHold", got)
+	}
+	if got := r.rxHold(pkt, 40, 10); got != 40*time.Millisecond {
+		t.Errorf("rxHold = %v, want 40ms", got)
 	}
 }
 

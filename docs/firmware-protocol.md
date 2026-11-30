@@ -156,7 +156,9 @@ The node we run (`internal/node/repeater`) is measured against MeshCore 1.17.1
   `RepeaterConfig.RelayPeers` names neighbouring repeaters by full pubkey, and
   `lastHopPeer` (`forward.go`) matches one against a flood's *last* path hash at
   that hash's width. `allowForward` never relays a copy whose last hop is a peer.
-  With a `dedupe` peer set, `rxDelay` gives that peer's copy 0 and adds
+  With a `dedupe` peer set, `rxDelay` gives that peer's copy 0 and `rxHold`
+  (`node.WithRxHold`, outside the 50 ms floor and 32 s cap, which now bound the
+  firmware rxdelay alone, as in `calcRxDelay`) adds
   `DedupeHold` × airtime (default 4) to every other flood, so the peer's relay is
   processed, refused and marked seen while ours waits, and the held copy then dies
   as a duplicate. The decision has to come before the duplicate check: the
