@@ -47,7 +47,7 @@ func (r *Repeater) allowForward(pkt *meshcore.Packet) bool {
 		if _, peer := r.lastHopPeer(pkt); peer {
 			return false
 		}
-		if r.hasDedupe {
+		if r.hasDedupe && !r.fromDedupePeer(pkt) {
 			r.backupRelays.Add(1)
 		}
 	}
@@ -116,6 +116,19 @@ func (r *Repeater) lastHopPeer(pkt *meshcore.Packet) (dedupe, found bool) {
 		}
 	}
 	return dedupe, found
+}
+
+// fromDedupePeer reports an advert a dedupe peer sent itself, which it could never have relayed.
+func (r *Repeater) fromDedupePeer(pkt *meshcore.Packet) bool {
+	if pkt.PayloadType() != meshcore.PayloadTypeAdvert || len(pkt.Payload) < meshcore.PubKeySize {
+		return false
+	}
+	for _, p := range r.relayPeers {
+		if p.dedupe && bytes.Equal(pkt.Payload[:meshcore.PubKeySize], p.pub[:]) {
+			return true
+		}
+	}
+	return false
 }
 
 // isLooped ports MyMesh::isLooped.

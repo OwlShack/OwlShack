@@ -1111,7 +1111,7 @@ function SettingsTab({ rep, reload, peers }: { rep: ConfigRepeater; reload: () =
                 )}
                 addLabel="Add repeater"
                 emptyHint="none · every flood is relayed as usual"
-                hint="ignore: do not relay packets from the listed repeater · dedupe: the same as ignore, and do not relay a packet from another node if the listed repeater relayed that packet · the match uses the hash of the last hop"
+                hint="ignore: do not relay packets from the listed repeater · dedupe: the same as ignore, and do not relay a packet from another node if the listed repeater relayed that packet · the match uses the hash of the last hop · set dedupe on one side only: if two repeaters list each other as dedupe, both relay"
                 dialogTitle="Add a relay peer"
                 dialogDescription="A repeater near this one whose relays should not be repeated. It starts as dedupe."
                 idPrefix="relay-peer"

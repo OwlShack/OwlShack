@@ -31,6 +31,13 @@ func floodVia(hashSize uint8, path ...byte) *meshcore.Packet {
 	}
 }
 
+func peerAdvert(pubkey string) *meshcore.Packet {
+	p := floodVia(1)
+	p.Header = meshcore.MakeHeader(meshcore.RouteTypeFlood, meshcore.PayloadTypeAdvert, 0)
+	p.Payload, _ = hex.DecodeString(pubkey + strings.Repeat("00", 4+64))
+	return p
+}
+
 // Only the last hop is the relayer we heard; a peer earlier in the path relayed it somewhere we may not reach.
 func TestLastHopPeer(t *testing.T) {
 	r := &Repeater{}
@@ -89,6 +96,13 @@ func TestAllowForward_RelayPeers(t *testing.T) {
 		t.Errorf("backup relays = %v, want 1", got)
 	}
 
+	if !r.allowForward(peerAdvert(main.PubKey)) {
+		t.Error("refused the dedupe peer's own advert")
+	}
+	if got := r.Stats().BackupRelays; got == nil || *got != 1 {
+		t.Errorf("backup relays changed on the dedupe peer's own advert, want it still 1")
+	}
+
 	r = newRepeater(other)
 	if !r.allowForward(floodVia(1, 0x55)) {
 		t.Error("refused a copy no peer relayed")
@@ -131,11 +145,25 @@ func TestRxDelay_DedupeHold(t *testing.T) {
 		{"custom hold", mk(config.RepeaterConfig{DedupeHold: &hold6}, main), floodVia(1, 0x55), 600 * time.Millisecond},
 		{"ignore peer's copy keeps plain rxdelay", mk(config.RepeaterConfig{RxDelayBase: &base3}, main, other), snr(floodVia(1, 0x11), -7), firmware},
 		{"ignore peers alone add no hold", mk(config.RepeaterConfig{}, other), floodVia(1, 0x55), 0},
+		{"dedupe peer's own advert skips the hold", mk(config.RepeaterConfig{}, main), peerAdvert(main.PubKey), 0},
 		{"no hold when forwarding is off", mk(config.RepeaterConfig{DisableFwd: &off}, main), floodVia(1, 0x55), 0},
 	} {
-		if got := tc.r.rxDelay(tc.pkt, 40, air); got != tc.want {
-			t.Errorf("%s: rxDelay = %v, want %v", tc.name, got, tc.want)
+		if got := tc.r.rxDelay(tc.pkt, 40, air) + tc.r.rxHold(tc.pkt, 40, air); got != tc.want {
+			t.Errorf("%s: rxDelay + rxHold = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// The hold must stay out of rxDelay, which the library floors and caps; a 40 ms hold is under its 50 ms floor.
+func TestRxHold_SeparateFromRxDelay(t *testing.T) {
+	r := &Repeater{sf: 7}
+	r.relayPeers, r.hasDedupe = parseRelayPeers([]config.RelayPeer{{PubKey: peerKey(0xAB), Mode: config.RelayPeerDedupe}})
+	pkt := floodVia(1, 0x55)
+	if got := r.rxDelay(pkt, 40, 10); got != 0 {
+		t.Errorf("rxDelay = %v with base 0, want 0: the hold belongs in rxHold", got)
+	}
+	if got := r.rxHold(pkt, 40, 10); got != 40*time.Millisecond {
+		t.Errorf("rxHold = %v, want 40ms", got)
 	}
 }
 

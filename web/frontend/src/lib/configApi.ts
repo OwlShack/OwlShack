@@ -391,7 +391,7 @@ export interface RepeaterRelayInput {
   multiAcks?: number | null;
   advertInterval?: number | null;
   floodAdvertInterval?: number | null;
-  relayPeers?: RelayPeer[];
+  relayPeers: RelayPeer[];
   dedupeHold?: number | null;
 }
 

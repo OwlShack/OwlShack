@@ -701,6 +701,9 @@ func (b *backend) UpdateRepeaterNode(ctx context.Context, in api.RepeaterNodeInp
 
 // UpdateRepeaterRelay edits the Relay-policy section.
 func (b *backend) UpdateRepeaterRelay(ctx context.Context, in api.RepeaterRelayInput) error {
+	if in.RelayPeers == nil {
+		return errors.New("relayPeers is required: send [] for no relay peers")
+	}
 	return b.mutateRepeater(ctx, func(r *store.Repeater) error {
 		r.DisableFwd = in.DisableFwd
 		r.FloodMax = in.FloodMax
@@ -714,7 +717,7 @@ func (b *backend) UpdateRepeaterRelay(ctx context.Context, in api.RepeaterRelayI
 		r.MultiAcks = in.MultiAcks
 		r.AdvertInterval = in.AdvertInterval
 		r.FloodAdvertInterval = in.FloodAdvertInterval
-		r.RelayPeers = in.RelayPeers
+		r.RelayPeers = *in.RelayPeers
 		r.DedupeHold = in.DedupeHold
 		return nil
 	})

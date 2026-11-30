@@ -158,6 +158,7 @@ func NewRepeater(cfg config.RepeaterConfig, mux *node.RadioMux, st *store.Store,
 		node.WithFloodRelayDelay(r.floodRelayDelay),
 		node.WithDirectRelayDelay(r.directRelayDelay),
 		node.WithRxDelay(r.rxDelay),
+		node.WithRxHold(r.rxHold),
 		node.WithExtraAckTransmitCount(r.extraAcks),
 		// A node with no allowForward handler never relays — this is what makes it a repeater.
 		node.WithAllowForwardHandler(r.allowForward),
