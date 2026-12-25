@@ -33,7 +33,7 @@ export function TelemetryPanel({
   autoFetch?: boolean;
   // Shown under a failed request — e.g. a sensor only replies to clients in its ACL.
   errorHint?: string;
-  // A sensor's key and companion: pushes Monitoring gets from it replace the readings shown.
+  // A pushing node's key and companion: pushes Monitoring gets from it replace the readings shown.
   live?: { pubkey: string; companionId: number };
 }) {
   const [data, setData] = useState<TelemetryData | null>(null);
@@ -131,7 +131,7 @@ export function TelemetryPanel({
       )}
       {pushedAt && (
         <p className="text-xs text-muted-foreground">
-          Pushed by the sensor at {pushedAt.toLocaleTimeString()}.
+          Pushed by the node at {pushedAt.toLocaleTimeString()}.
         </p>
       )}
     </div>

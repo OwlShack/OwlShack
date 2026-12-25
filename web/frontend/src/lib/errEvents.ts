@@ -1,4 +1,4 @@
-// `errEvents` is the firmware's sticky `_err_flags` bitmask (Dispatcher.h), cleared only on reboot — never a count or a rate.
+// `errEvents` is the firmware's sticky `_err_flags` bitmask (Dispatcher.h), cleared by a reboot or `clear stats`, never a count or a rate.
 
 export interface ErrEventFlag {
   bit: number;
@@ -27,6 +27,12 @@ export const ERR_EVENT_FLAGS: ErrEventFlag[] = [
     label: "RX-start timeout",
     name: "ERR_EVENT_STARTRX_TIMEOUT",
     description: "Radio failed to (re)enter receive mode for over 8 seconds.",
+  },
+  {
+    bit: 1 << 8,
+    label: "Invalid text",
+    name: "ERR_EVENT_DIAG1",
+    description: "A message arrived with a control character or broken UTF-8 and was dropped (MeshCore 1.19 and later).",
   },
 ];
 

@@ -18,6 +18,7 @@ import (
 	"github.com/OwlShack/OwlShack/internal/config"
 	"github.com/OwlShack/OwlShack/internal/echo"
 	"github.com/OwlShack/OwlShack/internal/meshpath"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 	"github.com/OwlShack/OwlShack/internal/store"
 )
 
@@ -165,6 +166,10 @@ func (c *Companion) sendDM(pubkeyHex, text string, fallbackHashSize uint8, ackTi
 	// The UI counts characters; the wire counts bytes, and a retry past attempt 3 appends 2 more.
 	if len(text) > MaxDMTextBytes {
 		return fmt.Errorf("%w: message is %d bytes, over the %d-byte limit (multibyte characters cost more than one)", node.ErrTextTooLong, len(text), MaxDMTextBytes)
+	}
+
+	if err := meshtext.Check(text); err != nil {
+		return err
 	}
 
 	// A nil path floods, so an unrouted contact still sends.

@@ -42,10 +42,10 @@ func TestContactPatch_SensorPush(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	c := store.Companion{Name: "home"}
-	pub, rpt := bytes.Repeat([]byte{0xAB}, 32), bytes.Repeat([]byte{0xCD}, 32)
+	pub, rpt, chat := bytes.Repeat([]byte{0xAB}, 32), bytes.Repeat([]byte{0xCD}, 32), bytes.Repeat([]byte{0xEF}, 32)
 	st.WriteSync(func() {
 		if err = st.Companions.Create(ctx, &c); err == nil {
-			err = errors.Join(st.Contacts.Add(ctx, c.ID, pub, "sens", "SENSOR"), st.Contacts.Add(ctx, c.ID, rpt, "rpt", "REPEATER"))
+			err = errors.Join(st.Contacts.Add(ctx, c.ID, pub, "sens", "SENSOR"), st.Contacts.Add(ctx, c.ID, rpt, "rpt", "REPEATER"), st.Contacts.Add(ctx, c.ID, chat, "bob", "CHAT"))
 		}
 	})
 	if err != nil {
@@ -115,8 +115,18 @@ func TestContactPatch_SensorPush(t *testing.T) {
 	if got, _ := st.Contacts.Get(ctx, c.ID, pub); got.Metadata.MonitorPushDeltas[0] != (store.PushDelta{Channel: 2, Type: 103, Value: 2}) {
 		t.Errorf("stored %+v: the old label leaked into the new reading", got.Metadata.MonitorPushDeltas[0])
 	}
-	if code, body := patchKey(rpt, on); code != http.StatusBadRequest || !strings.Contains(body, "sensors only") {
-		t.Errorf("push on a repeater: %d %s, want 400", code, body)
+	// A repeater keeps a watch for an hour at most, so its polls must be inside that.
+	if code, body := patchKey(rpt, strings.Replace(on, "64800", "3001", 1)); code != http.StatusBadRequest || !strings.Contains(body, "pushing repeater's watch would lapse") {
+		t.Errorf("push on a repeater polled every 3001 s: %d %s, want 400", code, body)
+	}
+	if code, body := patchKey(rpt, strings.Replace(on, "64800", "3000", 1)); code != http.StatusNoContent {
+		t.Errorf("push on a repeater: %d %s, want it saved", code, body)
+	}
+	if pk := <-polled; !bytes.Equal(pk, rpt) {
+		t.Errorf("polled %x, want the repeater", pk)
+	}
+	if code, body := patchKey(chat, on); code != http.StatusBadRequest || !strings.Contains(body, "sensors and repeaters only") {
+		t.Errorf("push on a companion: %d %s, want 400", code, body)
 	}
 	// Push can't be left on with its readings gone.
 	if code, _ := patch(`{"monitorPushDeltas":[]}`); code != http.StatusBadRequest {
