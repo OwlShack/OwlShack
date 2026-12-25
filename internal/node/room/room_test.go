@@ -13,6 +13,7 @@ import (
 	meshcore "github.com/OwlShack/meshcore-go"
 
 	"github.com/OwlShack/OwlShack/internal/config"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 	"github.com/OwlShack/OwlShack/internal/node/server"
 	"github.com/OwlShack/OwlShack/internal/store"
 )
@@ -187,12 +188,12 @@ func TestLongPostIsCutBetweenCharacters(t *testing.T) {
 	g := newRig(t, nil)
 	c := g.client(1)
 	c.login("join", 0, direct)
-	c.post(strings.Repeat("a", MaxPostText-1) + "ā")
+	c.post(strings.Repeat("a", meshtext.MaxRoomPost-1) + "ā")
 	got := g.posts()[0].Text
-	if got != strings.Repeat("a", MaxPostText-1) || !utf8.ValidString(got) {
+	if got != strings.Repeat("a", meshtext.MaxRoomPost-1) || !utf8.ValidString(got) {
 		t.Errorf("stored %d bytes %q", len(got), got)
 	}
-	if _, err := g.room.Post(strings.Repeat("a", MaxPostText+1)); err == nil {
+	if _, err := g.room.Post(strings.Repeat("a", meshtext.MaxRoomPost+1)); err == nil {
 		t.Error("the page could post what no member would get whole")
 	}
 	if _, err := g.room.Post("a\x07"); err == nil {

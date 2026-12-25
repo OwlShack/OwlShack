@@ -140,7 +140,7 @@ export function roomInput(room: ConfigRoom, change: Partial<RoomInput>): RoomInp
 }
 
 // The firmware's limits, which it counts in bytes.
-export const MAX_POST_BYTES = 151;
+export const MAX_POST_BYTES = 150;
 export const MAX_OWNER_INFO_BYTES = 119;
 const MAX_NAME_BYTES = 31;
 const MAX_PASSWORD_BYTES = 15;

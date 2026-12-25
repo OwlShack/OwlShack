@@ -53,6 +53,7 @@ import {
 import { toast } from "sonner";
 import { useCompanionRef } from "@/hooks/useCompanions";
 import { useResume } from "@/lib/resume";
+import { byteLength } from "@/lib/roomsApi";
 import { useWebSocket } from "@/hooks/useWebSocket";
 import { PageHeader } from "@/components/PageHeader";
 import { PeerTypePill } from "@/components/StatusIndicator";
@@ -484,12 +485,12 @@ function CompanionChat() {
 
   const isContact = activeConversation?.type === "contact";
   const isRoom = activeConversation?.peerType === "ROOM";
-  // Rooms silently truncate posts at 151 chars (firmware MAX_POST_TEXT_LEN).
+  // Rooms silently keep 150 bytes of a post (firmware storePost).
   const charLimit = isRoom
-    ? 151
+    ? 150
     : isContact
       ? 155
-      : Math.max(0, 153 - companionName.length);
+      : Math.max(0, 153 - byteLength(companionName));
 
   const roomPubkey = isRoom ? (activeConversation?.pubkey ?? null) : null;
   const [roomSession, setRoomSession] = useState<RoomSession | null>(null);
@@ -1172,8 +1173,8 @@ function CompanionChat() {
   const send = useCallback(async () => {
     if (!activeConversation || !composer.trim() || sending) return;
     const text = composer.trim();
-    if (text.length > charLimit) {
-      toast.error(`Message too long (${text.length}/${charLimit})`);
+    if (byteLength(text) > charLimit) {
+      toast.error(`Message too long (${byteLength(text)}/${charLimit} bytes)`);
       return;
     }
     setSending(true);
@@ -1386,7 +1387,7 @@ function CompanionChat() {
     [modalPath, modalEchoes, modal?.message],
   );
 
-  const composerLen = composer.length;
+  const composerLen = byteLength(composer);
   const overLimit = composerLen > charLimit;
   // 90px is three rows: 42 for the first, 24 for each after.
   const [composerTall, setComposerTall] = useState(false);

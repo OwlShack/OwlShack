@@ -15,9 +15,6 @@ import (
 	"github.com/OwlShack/OwlShack/internal/store"
 )
 
-// MaxPostText is what the firmware's strncpy into a 151-byte limit keeps, so every post fits one push.
-const MaxPostText = 150
-
 // ErrBadPost is a post refused for what it says, not for a failure to store it.
 var ErrBadPost = errors.New("post refused")
 
@@ -31,7 +28,7 @@ func (r *Room) newPost(author [32]byte, text string) *store.RoomPost {
 
 // addPost stores a post off the packet path, cut as the firmware cuts it but never through a character.
 func (r *Room) addPost(author [32]byte, text string) {
-	if text = server.CutText(text, MaxPostText); text == "" {
+	if text = server.CutText(text, meshtext.MaxRoomPost); text == "" {
 		return
 	}
 	p := r.newPost(author, text)
@@ -45,8 +42,8 @@ func (r *Room) Post(text string) (store.RoomPost, error) {
 	if strings.TrimSpace(text) == "" {
 		return store.RoomPost{}, fmt.Errorf("%w: text is required", ErrBadPost)
 	}
-	if len(text) > MaxPostText {
-		return store.RoomPost{}, fmt.Errorf("%w: the text is %d bytes, and a post holds at most %d", ErrBadPost, len(text), MaxPostText)
+	if len(text) > meshtext.MaxRoomPost {
+		return store.RoomPost{}, fmt.Errorf("%w: the text is %d bytes, and a post holds at most %d", ErrBadPost, len(text), meshtext.MaxRoomPost)
 	}
 	if err := meshtext.Check(text); err != nil {
 		return store.RoomPost{}, fmt.Errorf("%w: %w", ErrBadPost, err)

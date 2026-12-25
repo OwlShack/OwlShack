@@ -474,8 +474,8 @@ existing `MessageGroup` sender rendering already handles that.
   only gates the UI (join bar / read-only composer) and posting freshness.
 - **Author names** resolve from the 4-byte pubkey prefix via
   `store.Peers.LookupByHash`; unknown authors render as the hex prefix.
-- **Posts cap at 151 chars** (firmware `MAX_POST_TEXT_LEN = 160-9`); the
-  composer charLimit drops to 151 for ROOM threads — longer text would be
+- **Posts cap at 150 bytes** (`strncpy` into `MAX_POST_TEXT_LEN = 160-9` keeps one less); the
+  composer charLimit drops to 150 for ROOM threads — longer text would be
   silently truncated server-side.
 - **UI**: `CompanionDetailPage` shows a `RoomJoinBar` instead of the composer
   for an un-joined ROOM thread (password + save-to-contact switch → POST

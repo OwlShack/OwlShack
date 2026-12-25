@@ -58,6 +58,9 @@ top until tagged.
 - **Long command replies from your repeater reach MeshCore 1.19 devices.** A reply cut in the middle
   of an accented letter or emoji would have been thrown away.
 - **Duplicate packet counts your repeater reports stop at 65535 instead of starting again at 0.**
+- **The message box counts bytes, as the radio does**, so accents and emoji no longer let you type
+  a message that is then refused. A post to a room stops at the 150 bytes a room keeps; the last
+  letter of a longer one used to be lost.
 - **A long contact name saved from the MeshCore app is kept to the length devices can hold.**
 - **A room's Monitoring tab no longer offers settings that only work on repeaters.**
 - **On SPI radios, Radio Health now shows dropped receive packets as Queue full (oldest).** The
