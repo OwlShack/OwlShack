@@ -93,7 +93,8 @@ func (s *Server) login(clientPub [32]byte, password string, ts uint32) (c Client
 		return Client{}, false, false
 	}
 
-	c, ok = s.admit(clientPub, grant.Shared, func(c *Client) bool {
+	// A guest is forgotten at a restart anyway, so it takes no saved client's place.
+	c, ok = s.admit(clientPub, grant.Shared || grant.Permissions&permRoleMask == PermGuest, func(c *Client) bool {
 		// Replay guard: the timestamp must strictly advance (a new client starts at 0).
 		if ts <= c.LastTimestamp {
 			s.log.Debug("login rejected: replay guard",

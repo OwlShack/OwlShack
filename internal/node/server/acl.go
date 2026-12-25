@@ -11,6 +11,8 @@ import (
 	"time"
 
 	meshcore "github.com/OwlShack/meshcore-go"
+
+	"github.com/OwlShack/OwlShack/internal/store"
 )
 
 // Permission levels as the ACL stores them (int); the role is the low 2 bits.
@@ -233,7 +235,7 @@ func (s *Server) ACLList() []ACLEntry {
 	for i, c := range clients {
 		out[i] = ACLEntry{
 			PubKey:     hex.EncodeToString(c.PubKey[:]),
-			Name:       s.resolveName(c.PubKey),
+			Name:       s.ResolveName(c.PubKey),
 			Permission: c.Permissions,
 			LastSeen:   c.LastSeen.Unix(),
 			Saved:      c.Saved(),
@@ -277,9 +279,10 @@ func (s *Server) SetACL(pubHex string, perms int) error {
 	return nil
 }
 
-// resolveName falls back to the companions table because a companion's own pubkey isn't in its peers list; "" when unknown.
-func (s *Server) resolveName(pub [32]byte) string {
-	st := s.opts.Store
+func (s *Server) ResolveName(pub [32]byte) string { return PeerName(s.opts.Store, pub) }
+
+// PeerName falls back to the companions table because a companion's own pubkey isn't in its peers list; "" when unknown.
+func PeerName(st *store.Store, pub [32]byte) string {
 	if st == nil {
 		return ""
 	}

@@ -203,8 +203,8 @@ func TestRoomPostRepo_PagesBackwards(t *testing.T) {
 	if ok, err := st.RoomPosts.Delete(ctx, r.ID, first[0].ID); !ok || err != nil {
 		t.Errorf("delete = %v, %v", ok, err)
 	}
-	if ts, err := st.RoomPosts.NewestPostTimestamp(ctx, r.ID); ts != 4 || err != nil {
-		t.Errorf("newest = %d (%v), want 4 once 5 is gone", ts, err)
+	if ts, err := st.RoomPosts.NewestPostTimestamp(ctx, r.ID); ts != 5 || err != nil {
+		t.Errorf("newest = %d (%v), want still 5 once 5 is gone", ts, err)
 	}
 	if ts, err := st.RoomPosts.NewestPostTimestamp(ctx, mkRoom(t, st, "empty", 32).ID); ts != 0 || err != nil {
 		t.Errorf("newest in an empty room = %d (%v), want 0", ts, err)
@@ -465,4 +465,35 @@ func TestRestore_BackupFromBeforeRooms(t *testing.T) {
 		t.Errorf("rooms = %v (%v), want none from a backup without them", rooms, err)
 	}
 	mkRoom(t, st, "new", 32)
+}
+
+func TestRoom_SummaryAndSyncSince(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	ctx := t.Context()
+	r, other := mkRoom(t, st, "r", 500), mkRoom(t, st, "other", 500)
+	if n, last, err := st.RoomPosts.Summary(ctx, r.ID); err != nil || n != 0 || !last.IsZero() {
+		t.Errorf("an empty room: %d posts, last %v (%v)", n, last, err)
+	}
+	mkPost(t, st, r.ID, 1, 1)
+	newest := mkPost(t, st, r.ID, 1, 2)
+	if n, last, err := st.RoomPosts.Summary(ctx, r.ID); err != nil || n != 2 || last.UnixMilli() != newest.ReceivedAt.UnixMilli() {
+		t.Errorf("%d posts, last %v (%v), want 2 and %v", n, last, err, newest.ReceivedAt)
+	}
+	for _, id := range []int64{r.ID, other.ID} {
+		if err := st.RoomMembers.Upsert(ctx, &RoomMember{RoomID: id, PubKey: key32(1), Permissions: 2, LastSeen: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.RoomMembers.SetSyncSince(ctx, r.ID, key32(1), 9); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RoomMembers.SetSyncSince(ctx, r.ID, key32(2), 9); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := st.RoomMembers.List(ctx, r.ID)
+	theirs, _ := st.RoomMembers.List(ctx, other.ID)
+	if len(mine) != 1 || mine[0].SyncSince != 9 || theirs[0].SyncSince != 0 {
+		t.Errorf("mine %+v theirs %+v, want 9 on the one member alone, and no member made", mine, theirs)
+	}
 }

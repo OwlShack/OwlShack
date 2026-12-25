@@ -49,6 +49,8 @@ type Options struct {
 	OnText func(m Text) (handled bool)
 	// OnPath sees what a client's PATH packet carried besides the route, already learned.
 	OnPath func(client Client, extraType byte, extra []byte)
+	// OnForget runs once a client has left the ACL, revoked or making room for another, outside the ACL lock.
+	OnForget func(pub [32]byte)
 	// CLI gets each command before the shared ones, trimmed and without its correlation prefix.
 	CLI func(cmd string) (reply string, handled bool)
 	// ClearStats resets the personality's own counters after the shared ones.

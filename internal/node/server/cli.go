@@ -40,7 +40,7 @@ func (s *Server) RunCLI(command string) string {
 		prefix = command[:3]
 		command = command[3:]
 	}
-	return prefix + cutText(s.dispatchCLI(command), maxReplyLen)
+	return prefix + CutText(s.dispatchCLI(command), maxReplyLen)
 }
 
 // dispatchCLI returns the reply text; config-mutating commands validate inline and reply optimistically before the change runs.
@@ -256,7 +256,7 @@ func (s *Server) setMutation(key, val string) (func(*Settings), string) {
 		if !isValidNodeName(val) {
 			return nil, "Error, bad chars"
 		}
-		name := cutText(val, maxNameLen)
+		name := CutText(val, maxNameLen)
 		return func(c *Settings) { c.Name = name }, "OK"
 	case "lat", "lon":
 		f := Atof(val)
@@ -290,7 +290,7 @@ func (s *Server) setMutation(key, val string) (func(*Settings), string) {
 		size := int(mode) + 1
 		return func(c *Settings) { c.PathHashSize = &size }, "OK"
 	case "owner.info":
-		info := cutText(strings.ReplaceAll(val, "|", "\n"), maxOwnerInfoLen) // firmware stores | as newline
+		info := CutText(strings.ReplaceAll(val, "|", "\n"), maxOwnerInfoLen) // firmware stores | as newline
 		return func(c *Settings) { c.OwnerInfo = info }, "OK"
 	case "guest.password":
 		pass, set := truncate(val, maxPasswordLen), s.Settings()

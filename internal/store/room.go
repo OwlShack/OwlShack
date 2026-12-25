@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 )
@@ -60,6 +61,14 @@ func (r *RoomMemberRepo) Upsert(ctx context.Context, m *RoomMember) error {
 	return nil
 }
 
+// SetSyncSince changes only a member still saved, so it cannot bring back one removed meanwhile.
+func (r *RoomMemberRepo) SetSyncSince(ctx context.Context, roomID int64, pubkey []byte, since int64) error {
+	if _, err := r.db.ExecContext(ctx, `UPDATE room_members SET sync_since = ? WHERE room_id = ? AND pubkey = ?`, since, roomID, pubkey); err != nil {
+		return fmt.Errorf("saving a room member's sync time: %w", err)
+	}
+	return nil
+}
+
 func (r *RoomMemberRepo) Delete(ctx context.Context, roomID int64, pubkey []byte) error {
 	if _, err := r.db.ExecContext(ctx, `DELETE FROM room_members WHERE room_id = ? AND pubkey = ?`, roomID, pubkey); err != nil {
 		return fmt.Errorf("deleting room member: %w", err)
@@ -96,6 +105,9 @@ func (r *RoomPostRepo) Insert(ctx context.Context, p *RoomPost) error {
 	}
 	if p.ID, err = res.LastInsertId(); err != nil {
 		return fmt.Errorf("reading inserted room post id: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `UPDATE rooms SET last_post_timestamp = max(last_post_timestamp, ?) WHERE id = ?`, p.PostTimestamp, p.RoomID); err != nil {
+		return fmt.Errorf("recording the room's newest post time: %w", err)
 	}
 	return pruneRoomPosts(ctx, r.db, p.RoomID)
 }
@@ -160,13 +172,30 @@ func (r *RoomPostRepo) UnsyncedCount(ctx context.Context, roomID int64, member [
 	return n, nil
 }
 
-// NewestPostTimestamp is 0 when the room has no posts.
+// NewestPostTimestamp is the newest the room ever used, 0 when it has had no posts; deleting the post does not lower it.
 func (r *RoomPostRepo) NewestPostTimestamp(ctx context.Context, roomID int64) (int64, error) {
 	var ts int64
-	if err := r.db.QueryRowContext(ctx, `SELECT coalesce(max(post_timestamp), 0) FROM room_posts WHERE room_id = ?`, roomID).Scan(&ts); err != nil {
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT max(coalesce((SELECT last_post_timestamp FROM rooms WHERE id = ?1), 0),
+			coalesce((SELECT max(post_timestamp) FROM room_posts WHERE room_id = ?1), 0))`, roomID).Scan(&ts); err != nil {
 		return 0, fmt.Errorf("getting newest room post time: %w", err)
 	}
 	return ts, nil
+}
+
+// Summary is how many posts the room keeps and when the newest came in, zero when there is none.
+func (r *RoomPostRepo) Summary(ctx context.Context, roomID int64) (n int, last time.Time, err error) {
+	if err = r.db.QueryRowContext(ctx, `SELECT count(*) FROM room_posts WHERE room_id = ?`, roomID).Scan(&n); err != nil {
+		return 0, time.Time{}, fmt.Errorf("counting room posts: %w", err)
+	}
+	if n == 0 {
+		return 0, time.Time{}, nil
+	}
+	newest, err := r.ListBefore(ctx, roomID, math.MaxInt64, 1)
+	if err != nil || len(newest) == 0 {
+		return n, time.Time{}, err
+	}
+	return n, newest[0].ReceivedAt, nil
 }
 
 // Delete reports false when the room has no such post.

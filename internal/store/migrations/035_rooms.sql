@@ -17,7 +17,9 @@ CREATE TABLE rooms (
 	keep_posts            INTEGER NOT NULL DEFAULT 500 CHECK (keep_posts > 0),
 	regions               TEXT    NOT NULL DEFAULT '[]',
 	home_region           TEXT    NOT NULL DEFAULT '',
-	flood_scope           TEXT    NOT NULL DEFAULT 'everywhere'
+	flood_scope           TEXT    NOT NULL DEFAULT 'everywhere',
+	-- The newest post_timestamp ever used, kept when that post is deleted: a later post at or below it would never reach a member that has it.
+	last_post_timestamp   INTEGER NOT NULL DEFAULT 0
 );
 
 -- The members with a role above guest. last_timestamp and sync_since are the members' own unix seconds, last_seen our unix milliseconds.

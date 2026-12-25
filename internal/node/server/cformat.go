@@ -47,8 +47,8 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// cutText is truncate for text a 1.19 receiver must find valid: it drops a character the cut, or an earlier one, left unfinished.
-func cutText(s string, n int) string {
+// CutText is truncate for text a 1.19 receiver must find valid: it drops a character the cut, or an earlier one, left unfinished.
+func CutText(s string, n int) string {
 	s = truncate(s, n)
 	for i := 1; i <= min(utf8.UTFMax-1, len(s)); i++ {
 		if b := s[len(s)-i]; utf8.RuneStart(b) {
