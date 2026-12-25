@@ -41,6 +41,8 @@ top until tagged.
 
 ### Fixed
 
+- **Monitoring no longer misses a repeater because another repeater was still passing on its login
+  reply.** It now waits a moment after logging in before it asks for the status.
 - **Direct messages and room posts with broken text are ignored**, as MeshCore 1.19 does, instead
   of showing up garbled.
 - **A command sent to your repeater just after a status or sensor request is no longer ignored.**

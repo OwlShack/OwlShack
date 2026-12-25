@@ -333,6 +333,7 @@ func (rc *repeaterCollector) login(ctx context.Context, client pollClient, t mon
 		return err
 	}
 	rc.unanswered.Delete(key)
+	gap(ctx) // a repeater may still be relaying the flooded reply
 	return nil
 }
 
