@@ -609,12 +609,10 @@ func (rc *repeaterCollector) askWhySilent(ctx context.Context, client pushClient
 	if err != nil {
 		return err
 	}
-	major, minor, known := firmwareVersion(info.FirmwareVersion)
-	if known && (major < 1 || major == 1 && minor < 19) {
-		return errNoSubscribe
-	}
 	gap(ctx)
-	if err = subscribe(); errors.Is(err, repeater.ErrNoReply) && !known {
+	// Asked again even of an old version: an OwlShack repeater has subscribe but numbers itself as OwlShack does.
+	major, minor, known := firmwareVersion(info.FirmwareVersion)
+	if err = subscribe(); errors.Is(err, repeater.ErrNoReply) && (!known || major < 1 || major == 1 && minor < 19) {
 		return errNoSubscribe
 	}
 	return err

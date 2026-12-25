@@ -39,7 +39,7 @@ func aclServer(t *testing.T, saved memACL) *testServer {
 func TestLogin_SharedPasswords(t *testing.T) {
 	saved := memACL{}
 	r := aclServer(t, saved)
-	for _, c := range []struct {
+	for i, c := range []struct {
 		client   byte
 		password string
 		ok       bool
@@ -57,8 +57,7 @@ func TestLogin_SharedPasswords(t *testing.T) {
 		{1, "nope", false, 0, false, 1},
 		{2, "", false, 0, false, 1}, // no blank guest password here
 	} {
-		ts := uint32(time.Now().UnixNano() / 1000)
-		got, _, ok := r.login(key(c.client), c.password, ts)
+		got, _, ok := r.login(key(c.client), c.password, uint32(i+1))
 		if ok != c.ok || got.Permissions != c.perms || got.SharedLogin != c.shared {
 			t.Errorf("client %d as %q: perms %d shared %v ok %v, want %d %v %v", c.client, c.password, got.Permissions, got.SharedLogin, ok, c.perms, c.shared, c.ok)
 		}

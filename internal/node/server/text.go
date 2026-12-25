@@ -48,7 +48,7 @@ func (s *Server) HandleText(pkt *meshcore.Packet) {
 	if txtType != meshcore.TxtTypeCLIData && txtType != meshcore.TxtTypePlain && txtType != meshcore.TxtTypeCLICommand {
 		return
 	}
-	if !validTextPlaintext(plain) {
+	if !meshcore.ValidTextPlaintext(plain) {
 		s.errFlags.Or(errBadText)
 		return
 	}

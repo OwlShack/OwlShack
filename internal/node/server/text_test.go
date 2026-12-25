@@ -77,11 +77,11 @@ func TestValidTextPlaintext(t *testing.T) {
 		{"text after the NUL", "ver\x00\x00a", false},
 		{"text after the attempt", "ver\x00\x04a", false},
 	} {
-		if got := validTextPlaintext(append([]byte{1, 2, 3, 4, 0}, c.text...)); got != c.want {
+		if got := meshcore.ValidTextPlaintext(append([]byte{1, 2, 3, 4, 0}, c.text...)); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
-	if validTextPlaintext([]byte{1, 2, 3, 4}) {
+	if meshcore.ValidTextPlaintext([]byte{1, 2, 3, 4}) {
 		t.Error("a plaintext with no flags byte passed")
 	}
 }

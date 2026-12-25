@@ -94,7 +94,7 @@ func TestAllowForward_RegionGate(t *testing.T) {
 		{"plain flood, * denies", true, plain, false},
 		{"known region", true, scoped, true},
 		{"unknown region", false, unknown, false},
-		{"code 0 ignores * deny", true, share, true},
+		{"code 0 is unscoped, * denies", true, share, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := telemetryRepeater(t, nil)
