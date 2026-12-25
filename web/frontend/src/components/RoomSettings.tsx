@@ -33,6 +33,8 @@ import {
 } from "@/lib/roomsApi";
 
 type SectionProps = { room: ConfigRoom; onSaved: (room: ConfigRoom) => void };
+// Each save sends the whole room, so two at once would put back what the other changed.
+type SavingProps = { saving: boolean; setSaving: (v: boolean) => void };
 
 export function RoomSettings({
   room,
@@ -40,11 +42,13 @@ export function RoomSettings({
   onSaved,
   onDeleted,
 }: SectionProps & { posts: number | undefined; onDeleted: () => void }) {
+  const [saving, setSaving] = useState(false);
+  const section = { room, onSaved, saving, setSaving };
   return (
     <div className="space-y-8">
-      <IdentitySection room={room} onSaved={onSaved} />
-      <AccessSection room={room} onSaved={onSaved} />
-      <DeliverySection room={room} onSaved={onSaved} />
+      <IdentitySection {...section} />
+      <AccessSection {...section} />
+      <DeliverySection {...section} />
       <RegionsSection room={room} onSaved={onSaved} />
       <DeleteSection room={room} posts={posts} onDeleted={onDeleted} />
     </div>
@@ -59,10 +63,11 @@ const num = (s: string): number | null => (s.trim() === "" ? null : Number(s));
 const badNumber = (...vs: string[]): boolean => vs.some((v) => Number.isNaN(num(v)));
 
 // Each section saves only its own fields, over the rest as last stored, so the others keep their unsaved edits.
-function useSectionSave({ room, onSaved }: SectionProps) {
+function useSectionSave({ room, onSaved, setSaving }: SectionProps & SavingProps) {
   const [busy, setBusy] = useState(false);
   const save = async (change: Partial<RoomInput>, ok: string): Promise<boolean> => {
     setBusy(true);
+    setSaving(true);
     try {
       onSaved(await roomsApi.update(room.id, roomInput(room, change)));
       toast.success(ok);
@@ -72,6 +77,7 @@ function useSectionSave({ room, onSaved }: SectionProps) {
       return false;
     } finally {
       setBusy(false);
+      setSaving(false);
     }
   };
   return { busy, save };
@@ -81,8 +87,8 @@ function ErrorHint({ text }: { text: string }) {
   return <span className="text-destructive">{text}</span>;
 }
 
-function IdentitySection({ room, onSaved }: SectionProps) {
-  const { busy, save } = useSectionSave({ room, onSaved });
+function IdentitySection({ room, onSaved, saving, setSaving }: SectionProps & SavingProps) {
+  const { busy, save } = useSectionSave({ room, onSaved, saving, setSaving });
   const [name, setName] = useState(room.name);
   const [lat, setLat] = useState(str(room.latitude));
   const [lon, setLon] = useState(str(room.longitude));
@@ -142,7 +148,7 @@ function IdentitySection({ room, onSaved }: SectionProps) {
         <div className="sm:col-span-2">
           <SectionSave
             busy={busy}
-            disabled={busy || nameErr !== null || positionErr !== null}
+            disabled={saving || nameErr !== null || positionErr !== null}
             onClick={async () => {
               const saved = await save(
                 {
@@ -162,8 +168,8 @@ function IdentitySection({ room, onSaved }: SectionProps) {
   );
 }
 
-function AccessSection({ room, onSaved }: SectionProps) {
-  const { busy, save } = useSectionSave({ room, onSaved });
+function AccessSection({ room, onSaved, saving, setSaving }: SectionProps & SavingProps) {
+  const { busy, save } = useSectionSave({ room, onSaved, saving, setSaving });
   const [admin, setAdmin] = useState(PW_UNTOUCHED);
   const [guest, setGuest] = useState(PW_UNTOUCHED);
   const [allowReadOnly, setAllowReadOnly] = useState(room.allowReadOnly);
@@ -242,7 +248,7 @@ function AccessSection({ room, onSaved }: SectionProps) {
         <div className="sm:col-span-2">
           <SectionSave
             busy={busy}
-            disabled={busy || adminErr !== null || guestErr !== null || ownerOver}
+            disabled={saving || adminErr !== null || guestErr !== null || ownerOver}
             onClick={async () => {
               const saved = await save(
                 {
@@ -265,8 +271,8 @@ function AccessSection({ room, onSaved }: SectionProps) {
   );
 }
 
-function DeliverySection({ room, onSaved }: SectionProps) {
-  const { busy, save } = useSectionSave({ room, onSaved });
+function DeliverySection({ room, onSaved, saving, setSaving }: SectionProps & SavingProps) {
+  const { busy, save } = useSectionSave({ room, onSaved, saving, setSaving });
   const [keepPosts, setKeepPosts] = useState(str(room.keepPosts));
   const [advert, setAdvert] = useState(per(room.advertInterval, 60));
   const [floodAdvert, setFloodAdvert] = useState(per(room.floodAdvertInterval, 3600));
@@ -341,7 +347,7 @@ function DeliverySection({ room, onSaved }: SectionProps) {
         <div className="sm:col-span-2">
           <SectionSave
             busy={busy}
-            disabled={busy || bad}
+            disabled={saving || bad}
             onClick={() =>
               void save(
                 {
