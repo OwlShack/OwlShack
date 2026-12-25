@@ -88,7 +88,7 @@ func (p *openhopStatsProvider) snapshot() DeviceStats {
 // none of those faults exist here. CRCErrors comes from the last STATUS, which is the chip's count.
 func (p *openhopStatsProvider) LinkStats() LinkStats {
 	s := p.modem.Stats()
-	recv, sent := s.RxPackets, s.TxPackets
+	recv, sent, dropped := s.RxPackets, s.TxPackets, s.InboundDropped
 
 	p.mu.Lock()
 	crc := uint64(p.last.CRCErrors)
@@ -96,7 +96,7 @@ func (p *openhopStatsProvider) LinkStats() LinkStats {
 	p.mu.Unlock()
 
 	ls := LinkStats{
-		InboundDroppedNew: s.InboundDropped,
+		InboundDroppedNew: &dropped,
 		PacketsRecv:       &recv,
 		PacketsSent:       &sent,
 	}

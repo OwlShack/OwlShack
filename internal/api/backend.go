@@ -298,14 +298,15 @@ type RadioHealth struct {
 	TxFailedInARow uint64 `json:"txFailedInARow"`
 	TxFailingSecs  *int64 `json:"txFailingSecs"`
 
-	InboundDroppedNew uint64 `json:"inboundDroppedNew"`
-	HandlerSlow       uint64 `json:"handlerSlow"`
+	HandlerSlow uint64 `json:"handlerSlow"`
 
 	// Absent where the transport cannot measure them at all, 0 where it measured none.
-	CRCErrors    *uint64 `json:"crcErrors,omitempty"`
-	RecvErrors   *uint64 `json:"recvErrors,omitempty"`
-	DriverErrors *uint64 `json:"driverErrors,omitempty"`
-	HwErrors     *uint64 `json:"hwErrors,omitempty"`
+	InboundDroppedOldest *uint64 `json:"inboundDroppedOldest,omitempty"`
+	InboundDroppedNew    *uint64 `json:"inboundDroppedNew,omitempty"`
+	CRCErrors            *uint64 `json:"crcErrors,omitempty"`
+	RecvErrors           *uint64 `json:"recvErrors,omitempty"`
+	DriverErrors         *uint64 `json:"driverErrors,omitempty"`
+	HwErrors             *uint64 `json:"hwErrors,omitempty"`
 
 	NoiseFloor *int16   `json:"noiseFloor,omitempty"`
 	BatteryMV  *uint16  `json:"batteryMv,omitempty"`
@@ -349,11 +350,11 @@ type RadioStatsInfo struct {
 	CR      uint8  `json:"cr"`
 	TxPower uint8  `json:"txPower"`
 
-	InboundDroppedNew uint64 `json:"inboundDroppedNew"`
-	HandlerSlow       uint64 `json:"handlerSlow"`
+	HandlerSlow uint64 `json:"handlerSlow"`
 
-	HwDecodeErrors       *uint64 `json:"hwDecodeErrors,omitempty"`
 	InboundDroppedOldest *uint64 `json:"inboundDroppedOldest,omitempty"`
+	InboundDroppedNew    *uint64 `json:"inboundDroppedNew,omitempty"`
+	HwDecodeErrors       *uint64 `json:"hwDecodeErrors,omitempty"`
 	RxMetaTimeouts       *uint64 `json:"rxMetaTimeouts,omitempty"`
 	RxMetaMisattributed  *uint64 `json:"rxMetaMisattributed,omitempty"`
 	HwErrors             *uint64 `json:"hwErrors,omitempty"`

@@ -136,7 +136,9 @@ we published as RX and then relayed still publishes as TX.
 - `handler_slow` is non-zero only because `modem.Setup` passes `hardware.WithHandlerWatchdog(500ms)` — a constant, not a knob. With `WithRxDelay` set (the repeater does) the real work runs on the library's `runInbound` goroutine, so it measures the companion's and observer's handlers, not the repeater's.
 
 **`LinkStats` is KISS-shaped despite the neutral name** — a known ceiling. Only
-`InboundDropped*` and `HandlerSlow` are driver-neutral; the other six are KISS
+`InboundDropped*` and `HandlerSlow` are driver-neutral (SPI evicts the oldest
+under the queue lock, so it reports only `InboundDroppedOldest`; openHop's one
+count stays under `InboundDroppedNew`); the other six are KISS
 protocol concepts with no SPI analogue. If a direct SX126x/SPI driver lands,
 those six must become **omittable rather than 0** (the `HaveMCUTemp` precedent),
 and that driver's own counters will need a home. Don't design that seam before

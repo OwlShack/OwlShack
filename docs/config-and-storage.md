@@ -652,7 +652,7 @@ GET  /api/regions/at?lat=&lon=         (the region under a point, with its outli
 GET  /api/regions/{id}                 (one region and its outline)
 
 GET  /api/mqtt/status                                        (live broker connection state; runtime, not config)
-GET  /api/radio/status                                       (link counters; packetsRecv/packetsSent/crcErrors/driverErrors/recvRecoveries are SPI-only, inboundDroppedOldest/rxMetaTimeouts/rxMetaMisattributed/hwErrors/txOutcomeLost KISS-only, each absent rather than 0 on the other transport)
+GET  /api/radio/status                                       (link counters; packetsRecv/packetsSent/crcErrors/driverErrors/recvRecoveries are SPI-only, inboundDroppedOldest is KISS and SPI, inboundDroppedNew KISS and openHop, rxMetaTimeouts/rxMetaMisattributed/hwErrors/txOutcomeLost KISS-only, each absent rather than 0 on the other transport)
 POST /api/radio/reset                                        (202; drops the modem and reconnects in the background)
 GET  /api/spi/boards                                         (the board registry; [] when the backend is not up yet)
 GET  /api/serial/ports                                       (host serial devices; `path` is the /dev/serial/by-id name where Linux has one, `device` the tty it resolves to, `stable` false when only the tty exists)

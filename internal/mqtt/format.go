@@ -273,7 +273,7 @@ func formatStatus(status, originName, originID string, radio modem.RadioInfo, ds
 			TxFailed:       tx.Failed,
 			TxOutcomeLost:  u64(link.TxOutcomeLost),
 
-			RxDropped:           u64(link.InboundDroppedOldest) + link.InboundDroppedNew,
+			RxDropped:           u64(link.InboundDroppedOldest) + u64(link.InboundDroppedNew),
 			RxMetaMisattributed: u64(link.RxMetaMisattributed),
 			RxMetaTimeouts:      u64(link.RxMetaTimeouts),
 			HwErrors:            u64(link.HwErrors),
