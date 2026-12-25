@@ -5,10 +5,6 @@ import (
 	"encoding/hex"
 	"sort"
 	"time"
-
-	meshcore "github.com/OwlShack/meshcore-go"
-
-	"github.com/OwlShack/OwlShack/internal/meshpath"
 )
 
 // Stats is a live snapshot of the repeater's relay activity, for the API.
@@ -46,60 +42,41 @@ type NeighborInfo struct {
 }
 
 func (r *Repeater) Stats() Stats {
-	r.mu.Lock()
-	started := r.startedAt
-	r.mu.Unlock()
-
-	uptime := int64(0)
-	if !started.IsZero() {
-		uptime = int64(time.Since(started).Seconds())
-	}
-
 	r.neighbors.Lock()
 	nCount := len(r.neighbors.m)
 	r.neighbors.Unlock()
 
-	rc := r.routeCounters()
+	cfg, c := r.cfgSnapshot(), r.Counters()
 	s := Stats{
-		Name:             r.cfg.Name,
-		PubKey:           hex.EncodeToString(r.node.Identity().PublicKeyBytes()),
-		UptimeSecs:       uptime,
-		PacketsReceived:  r.recvCount.Load(),
+		Name:             cfg.Name,
+		PubKey:           hex.EncodeToString(r.Node().Identity().PublicKeyBytes()),
+		UptimeSecs:       c.UptimeSecs,
+		PacketsReceived:  c.Received,
 		PacketsForwarded: r.fwdCount.Load(),
-		TxQueueLen:       r.node.TxQueueLen(),
+		TxQueueLen:       r.Node().TxQueueLen(),
 		Neighbors:        nCount,
-		RxAirSecs:        r.rxAirtimeMs.Load() / 1000,
-		TxAirSecs:        r.txAirtimeMs.Load() / 1000,
-		FloodTx:          r.sentFlood.Load(),
-		DirectTx:         r.sentDirect.Load(),
-		FloodRx:          rc.FloodReceived,
-		DirectRx:         rc.DirectReceived,
-		FloodDups:        rc.FloodDuplicates,
-		DirectDups:       rc.DirectDuplicates,
+		LastSNR:          c.LastSNR,
+		LastRSSI:         c.LastRSSI,
+		NoiseFloor:       c.NoiseFloor,
+		BatteryMV:        c.BatteryMV,
+		RxAirSecs:        c.RxAirSecs,
+		TxAirSecs:        c.TxAirSecs,
+		FloodTx:          c.SentFlood,
+		DirectTx:         c.SentDirect,
+		FloodRx:          c.Route.FloodReceived,
+		DirectRx:         c.Route.DirectReceived,
+		FloodDups:        c.Route.FloodDuplicates,
+		DirectDups:       c.Route.DirectDuplicates,
 	}
 	if r.hasDedupe {
 		n := r.backupRelays.Load()
 		s.BackupRelays = &n
 	}
-	if r.haveSignal.Load() {
-		snr := float64(r.lastSNRx4.Load()) / 4
-		rssi := int(r.lastRSSI.Load())
-		s.LastSNR, s.LastRSSI = &snr, &rssi
+	if cfg.Latitude != nil {
+		s.Latitude = *cfg.Latitude
 	}
-	ds := r.deviceStats()
-	if ds.HaveNoiseFloor {
-		nf := int(ds.NoiseFloor)
-		s.NoiseFloor = &nf
-	}
-	if ds.HaveBattery { // nil on a host with no cell; the binary STATUS reply keeps its 0, fixed firmware layout
-		mv := int(ds.BatteryMV)
-		s.BatteryMV = &mv
-	}
-	if r.cfg.Latitude != nil {
-		s.Latitude = *r.cfg.Latitude
-	}
-	if r.cfg.Longitude != nil {
-		s.Longitude = *r.cfg.Longitude
+	if cfg.Longitude != nil {
+		s.Longitude = *cfg.Longitude
 	}
 	return s
 }
@@ -130,24 +107,6 @@ func (r *Repeater) Neighbors() []NeighborInfo {
 		}
 	}
 	return out
-}
-
-// countTx mirrors the firmware Dispatcher: our own adverts and replies count, not just relays.
-func (r *Repeater) countTx(flood bool) {
-	if flood {
-		r.sentFlood.Add(1)
-		return
-	}
-	r.sentDirect.Add(1)
-}
-
-// sendPkt queues a packet we originate at the firmware's priority for it, counting it (and its airtime) first; scope applies to a flood.
-func (r *Repeater) sendPkt(pkt *meshcore.Packet, scope *meshcore.Region, delay time.Duration) error {
-	r.countTx(pkt.IsRouteFlood())
-	if r.airtime != nil {
-		r.txAirtimeMs.Add(uint64(r.airtime(2 + len(pkt.Path) + len(pkt.Payload))))
-	}
-	return meshpath.Send(r.node, pkt, scope, delay)
 }
 
 // removeNeighbor drops every neighbour whose key starts with the prefix, as firmware `neighbor.remove` does.

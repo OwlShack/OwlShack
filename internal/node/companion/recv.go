@@ -472,9 +472,10 @@ func (c *Companion) registerPacketHandlers() {
 			return
 		}
 
+		// Dropped before the ACK, as in BaseChatMesh::onPeerDataRecv: text the firmware won't take is neither stored nor answered.
 		dm, err := meshcore.ParseTextPlaintext(plaintext)
 		if err != nil {
-			c.log.Debug("DM plaintext too short", "error", err)
+			c.log.Debug("dropping unreadable DM", "error", err)
 			return
 		}
 		text := string(dm.Text)

@@ -40,7 +40,7 @@ func peerAdvert(pubkey string) *meshcore.Packet {
 
 // Only the last hop is the relayer we heard; a peer earlier in the path relayed it somewhere we may not reach.
 func TestLastHopPeer(t *testing.T) {
-	r := &Repeater{}
+	r := testRepeater(config.RepeaterConfig{})
 	r.relayPeers, r.hasDedupe = parseRelayPeers([]config.RelayPeer{
 		{PubKey: peerKey(0xAB, 0xCD, 0xEF), Mode: config.RelayPeerDedupe},
 		{PubKey: peerKey(0x11, 0x22, 0x33), Mode: config.RelayPeerIgnore},
@@ -74,8 +74,8 @@ func TestLastHopPeer(t *testing.T) {
 func TestAllowForward_RelayPeers(t *testing.T) {
 	newRepeater := func(peers ...config.RelayPeer) *Repeater {
 		r := telemetryRepeater(t, nil)
-		r.node = node.New(meshcore.NewLocalIdentityFromSeed([32]byte{1}), &recordingRadio{})
-		t.Cleanup(r.node.Stop)
+		r.SetNode(node.New(meshcore.NewLocalIdentityFromSeed([32]byte{1}), &recordingRadio{}))
+		t.Cleanup(r.Node().Stop)
 		r.relayPeers, r.hasDedupe = parseRelayPeers(peers)
 		return r
 	}
@@ -119,7 +119,8 @@ func TestRxDelay_DedupeHold(t *testing.T) {
 	main := config.RelayPeer{PubKey: peerKey(0xAB), Mode: config.RelayPeerDedupe}
 	other := config.RelayPeer{PubKey: peerKey(0x11), Mode: config.RelayPeerIgnore}
 	mk := func(cfg config.RepeaterConfig, peers ...config.RelayPeer) *Repeater {
-		r := &Repeater{cfg: cfg, sf: 7}
+		r := testRepeater(cfg)
+		r.sf = 7
 		r.relayPeers, r.hasDedupe = parseRelayPeers(peers)
 		return r
 	}
@@ -156,7 +157,8 @@ func TestRxDelay_DedupeHold(t *testing.T) {
 
 // The hold must stay out of rxDelay, which the library floors and caps; a 40 ms hold is under its 50 ms floor.
 func TestRxHold_SeparateFromRxDelay(t *testing.T) {
-	r := &Repeater{sf: 7}
+	r := testRepeater(config.RepeaterConfig{})
+	r.sf = 7
 	r.relayPeers, r.hasDedupe = parseRelayPeers([]config.RelayPeer{{PubKey: peerKey(0xAB), Mode: config.RelayPeerDedupe}})
 	pkt := floodVia(1, 0x55)
 	if got := r.rxDelay(pkt, 40, 10); got != 0 {

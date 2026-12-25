@@ -227,6 +227,8 @@ export interface ConfigRepeater {
   floodScope: FloodScope;
   adminPasswordSet: boolean;
   guestPasswordSet: boolean;
+  readOnlyPasswordSet: boolean;
+  passwordsMatch: boolean; // two are the same, from before saves refused it
   ownerInfo: string;
   regions: RepeaterRegion[];
   homeRegion: string; // "*" when none is set
@@ -287,6 +289,7 @@ export interface RepeaterAclEntry {
   name: string;
   permission: number; // 0=guest 1=read-only 2=read-write 3=admin
   lastSeen: number; // unix seconds
+  saved: boolean; // false is forgotten at a restart
 }
 
 // --- write shapes (request bodies) ---
@@ -399,6 +402,7 @@ export interface RepeaterAdminInput {
   ownerInfo: string;
   adminPassword?: string; // omit = keep, "" = clear
   guestPassword?: string;
+  readOnlyPassword?: string;
 }
 
 // An unsaved rss or cap bot to try against its live feed; itemId picks the item a render uses.
@@ -498,6 +502,30 @@ async function requestId(url: string, method: string, body?: unknown): Promise<n
   return json?.id ?? 0;
 }
 
+export type ModemSwitchSetting = "modem" | "on" | "off";
+
+export interface ModemSwitch {
+  supported: boolean;
+  setting: ModemSwitchSetting;
+  current: boolean | null;
+}
+
+export interface ModemTuning {
+  kiss: boolean;
+  connected: boolean;
+  rxBoost: ModemSwitch;
+  femRxGain: ModemSwitch;
+  femTxGain: ModemSwitch;
+  agcReset: { supported: boolean; settingSecs: number | null; currentSecs: number | null };
+}
+
+export interface ModemTuningInput {
+  rxBoost: ModemSwitchSetting;
+  femRxGain: ModemSwitchSetting;
+  femTxGain: ModemSwitchSetting;
+  agcResetSecs: number | null;
+}
+
 // --- write functions ---
 
 export const configApi = {
@@ -506,6 +534,7 @@ export const configApi = {
     request("/api/config/regions", "PUT", { regions, floodScope }),
   // The radio hats this binary knows how to wire. Empty until the backend is
   // up, which the UI shows as "no boards" rather than an empty picker.
+  putModemTuning: (input: ModemTuningInput) => request("/api/config/modem", "PUT", input),
   getSpiBoards: () => requestJSON<SpiBoard[]>("/api/spi/boards", "GET"),
   getSerialPorts: () => requestJSON<SerialPort[]>("/api/serial/ports", "GET"),
   putMqtt: (input: MqttInput) => request("/api/config/mqtt", "PUT", input),

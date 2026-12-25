@@ -12,6 +12,7 @@ import (
 	"github.com/OwlShack/meshcore-go/node"
 
 	"github.com/OwlShack/OwlShack/internal/meshpath"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 	"github.com/OwlShack/OwlShack/internal/telemetry"
 )
 
@@ -211,6 +212,9 @@ func (rm *Client) AppCLI(pubkeyHex, text string, txtType, attempt byte, app AppS
 
 // sendText sends one attempt of a text to peer along its route, stamped in send order as firmware's sendCommandData.
 func (rm *Client) sendText(peer *node.Peer, scope *meshcore.Region, text []byte, txtType byte, attempt int) (node.TextSent, error) {
+	if err := meshtext.Check(string(text)); err != nil {
+		return node.TextSent{}, fmt.Errorf("sending CLI: %w", err)
+	}
 	path, hashSize := learnedRoute(peer)
 	if len(path) == 0 {
 		pub := peer.Identity.PublicKey()

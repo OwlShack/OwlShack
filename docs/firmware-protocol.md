@@ -618,3 +618,18 @@ Settings (see [mqtt-and-radio.md](./mqtt-and-radio.md)).
   repeater's `allowForward` refuses a flood `FindFloodMatch` gives nil; from meshcore-go v1.10 the
   library no longer gates relays itself.
 
+## MeshCore 1.19 additions
+
+- **Text must be valid** (`UTF8Helpers.h`, `isValidUtf8TextAndPadding`): control characters other than
+  tab, CR and LF, broken UTF-8, or non-zero padding drop a text before it is stored or ACKed, and set
+  err_events 0x100 until `clear stats`. `meshtext.Check` refuses such text before we store or send it.
+- **Three passwords** (`simple_repeater/MyMesh.cpp:103`): admin, then `ro.password` (READ_ONLY), then
+  guest. The last two are shared logins: RAM only, never lowering a saved role or evicting a saved
+  client. A sensor gives an `ro.password` login no location. A room stores `ro.password` but ignores it.
+- **REQ has its own replay timestamp**: a repeater wants it newer than the last, a room takes an equal one.
+- **Repeater subscriptions** (`simple_repeater/MyMesh.cpp:464`): SUBSCRIBE needs READ_ONLY or above
+  (a guest gets silence), 3-14 bytes of deltas and a region, the request's or else the default. It
+  lasts at most 3600 s, and four zero bytes means refused. Readings are checked every 60 s and a
+  missing one counts as 0.
+- **Transport code 0 is unscoped**: the unscoped hop limit and a wildcard deny both apply to it.
+- `internal/node/server` is our side of all this, shared by every server node we run.

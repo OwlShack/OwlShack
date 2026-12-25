@@ -46,6 +46,7 @@ type Settings struct {
 	PathHashSize *int // default flood path hash width in bytes; nil = 1
 	// DutyCyclePct caps TX airtime per hour as a percentage; nil = library default (50%).
 	DutyCyclePct *float64
+	KissTuning   KissTuning
 	// PacketRetentionDays is how long the packet log keeps rows, 1-365; the column is NOT NULL and CHECKed.
 	PacketRetentionDays int
 	SetupComplete       bool
@@ -60,17 +61,27 @@ type FloodRegion struct {
 	Parent string `json:"parent"`
 }
 
+// KissTuning is the KISS modem's optional controls; nil leaves the modem's own setting.
+type KissTuning struct {
+	AGCResetSecs *int
+	RxBoost      *bool
+	FEMRxGain    *bool
+	FEMTxGain    *bool
+}
+
 type SettingsRepo struct{ db *sql.DB }
 
 func (r *SettingsRepo) Get(ctx context.Context) (*Settings, error) {
 	var s Settings
 	var floodRegions string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT log_level, connection_type, connection, baud_rate, spi_board, freq, bw, sf, cr, tx, listen_addr, map_provider, map_dark_style, map_tile_key, path_hash_size, duty_cycle_pct, packet_retention_days, setup_complete, modem_token, flood_regions, flood_scope
+		SELECT log_level, connection_type, connection, baud_rate, spi_board, freq, bw, sf, cr, tx, listen_addr, map_provider, map_dark_style, map_tile_key, path_hash_size, duty_cycle_pct, packet_retention_days, setup_complete, modem_token, flood_regions, flood_scope,
+			kiss_agc_reset_secs, kiss_rx_boost, kiss_fem_rx_gain, kiss_fem_tx_gain
 		FROM settings WHERE id = 1`).Scan(
 		&s.LogLevel, &s.ConnectionType, &s.Connection, &s.BaudRate, &s.SPIBoard,
 		&s.Freq, &s.BW, &s.SF, &s.CR, &s.TX, &s.ListenAddr, &s.MapProvider, &s.MapDarkStyle, &s.MapTileKey, &s.PathHashSize,
 		&s.DutyCyclePct, &s.PacketRetentionDays, &s.SetupComplete, &s.ModemToken, &floodRegions, &s.FloodScope,
+		&s.KissTuning.AGCResetSecs, &s.KissTuning.RxBoost, &s.KissTuning.FEMRxGain, &s.KissTuning.FEMTxGain,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("getting settings: %w", err)
@@ -103,8 +114,9 @@ func (r *SettingsRepo) Set(ctx context.Context, s *Settings) error {
 	}
 	_, err = r.db.ExecContext(ctx, `
 		INSERT INTO settings
-			(id, log_level, connection_type, connection, baud_rate, spi_board, freq, bw, sf, cr, tx, listen_addr, map_provider, map_dark_style, map_tile_key, path_hash_size, duty_cycle_pct, packet_retention_days, setup_complete, modem_token, flood_regions, flood_scope)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(id, log_level, connection_type, connection, baud_rate, spi_board, freq, bw, sf, cr, tx, listen_addr, map_provider, map_dark_style, map_tile_key, path_hash_size, duty_cycle_pct, packet_retention_days, setup_complete, modem_token, flood_regions, flood_scope,
+			kiss_agc_reset_secs, kiss_rx_boost, kiss_fem_rx_gain, kiss_fem_tx_gain)
+		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			log_level=excluded.log_level, connection_type=excluded.connection_type,
 			spi_board=excluded.spi_board,
@@ -114,10 +126,13 @@ func (r *SettingsRepo) Set(ctx context.Context, s *Settings) error {
 			path_hash_size=excluded.path_hash_size, duty_cycle_pct=excluded.duty_cycle_pct,
 			packet_retention_days=excluded.packet_retention_days,
 			setup_complete=excluded.setup_complete, modem_token=excluded.modem_token,
-			flood_regions=excluded.flood_regions, flood_scope=excluded.flood_scope`,
+			flood_regions=excluded.flood_regions, flood_scope=excluded.flood_scope,
+			kiss_agc_reset_secs=excluded.kiss_agc_reset_secs, kiss_rx_boost=excluded.kiss_rx_boost,
+			kiss_fem_rx_gain=excluded.kiss_fem_rx_gain, kiss_fem_tx_gain=excluded.kiss_fem_tx_gain`,
 		s.LogLevel, s.ConnectionType, s.Connection, s.BaudRate, s.SPIBoard,
 		s.Freq, s.BW, s.SF, s.CR, s.TX, s.ListenAddr, s.MapProvider, s.MapDarkStyle, s.MapTileKey, s.PathHashSize,
 		s.DutyCyclePct, s.PacketRetentionDays, s.SetupComplete, s.ModemToken, floodRegionsJSON, cmp.Or(s.FloodScope, "everywhere"),
+		s.KissTuning.AGCResetSecs, s.KissTuning.RxBoost, s.KissTuning.FEMRxGain, s.KissTuning.FEMTxGain,
 	)
 	if err != nil {
 		return fmt.Errorf("setting settings: %w", err)

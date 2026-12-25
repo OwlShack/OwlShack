@@ -12,9 +12,57 @@ top until tagged.
   Dedupe, and each packet goes on air once instead of twice. Status shows Backup relays, the
   floods your repeater relayed while standing by. Set a repeater to Ignore instead to never relay
   what it relays.
+- **Repeaters on MeshCore 1.19 can push their readings into Monitoring as they change.** Turn on
+  Push changes in the repeater's Monitoring settings. It needs the repeater's read-only or admin
+  password saved, and a default region set on the repeater. The repeater is still polled, every 50
+  minutes by default.
+- **Remote settings cover what MeshCore 1.19 added.** Set a repeater's or sensor's read-only
+  password, a sensor's guest password, and whether adverts carry a location. The terminal suggests
+  the new commands, and Status shows Invalid text when a node has dropped a message it couldn't
+  read.
+- **Your repeater can have a read-only password.** Someone who logs in with it can see status,
+  neighbours and sensor readings but can't change anything. Set it in the repeater's Settings
+  under Owner & access, or over the mesh with `set ro.password`.
+- **Your repeater can send its sensor readings when they change.** A client logged in with
+  read-only access or above can subscribe for up to an hour at a time, and is sent new readings
+  within a minute of a change it asked about. The repeater needs a region to send them in.
+
+- **Watch a sensor for movement.** A MeshCore 1.19 sensor with GPS can push its readings when it has
+  moved further than the distance you set, under Push changes in its Monitoring settings. It needs
+  the sensor's admin password saved.
+- **Tune the receiver of a KISS modem.** With MeshCore's 1.19 KISS firmware, Settings can turn on
+  receive boost, the board's amplifiers and a regular receiver reset. It lists only what your modem
+  has, and sets it again each time the modem connects.
+
+### Changed
+
+- **Radio presets match MeshCore's current list.** Thailand is new, and the Australian and Portuguese
+  presets now suggest 2 bytes per hop.
+- **The repeater's admin, guest and read-only passwords must now differ.** If two of yours already
+  match, the repeater keeps working and its Settings page asks you to change one.
+- **Guest and read-only password logins are forgotten when your repeater restarts.** That includes
+  saving its settings. They log in again as usual. Admins, and anyone you grant a role to under
+  Access, stay. The repeater remembers up to 32 clients and drops the quietest login first.
+- **The repeater's limit on unscoped floods now also covers packets marked as scoped but naming no
+  region.** If your repeater doesn't relay unscoped floods, it no longer relays these either.
+- **A message that can't be sent because of its text now says why.** MeshCore 1.19 drops messages
+  with control characters or broken characters without answering.
 
 ### Fixed
 
+- **Choosing a different SPI board or openHop token now takes effect when you save it.** On its own,
+  the change used to wait for the next restart.
+- **Monitoring no longer misses a repeater because another repeater was still passing on its login
+  reply.** It now waits a moment after logging in before it asks for the status.
+- **Direct messages and room posts with broken text are ignored**, as MeshCore 1.19 does, instead
+  of showing up garbled.
+- **A command sent to your repeater just after a status or sensor request is no longer ignored.**
+  The two could arrive out of order, and the repeater took the command for an old one.
+- **Long command replies from your repeater reach MeshCore 1.19 devices.** A reply cut in the middle
+  of an accented letter or emoji would have been thrown away.
+- **Duplicate packet counts your repeater reports stop at 65535 instead of starting again at 0.**
+- **A long contact name saved from the MeshCore app is kept to the length devices can hold.**
+- **A room's Monitoring tab no longer offers settings that only work on repeaters.**
 - **On SPI radios, Radio Health now shows dropped receive packets as Queue full (oldest).** The
   radio makes room by discarding the oldest waiting packet, never the new one, so the count used
   to sit under the wrong tile.

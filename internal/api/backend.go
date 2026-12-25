@@ -18,6 +18,9 @@ type Backend interface {
 
 	// SPIBoards lists the radio hats this build knows how to wire.
 	SPIBoards() []SPIBoardInfo
+	// ModemTuning is the KISS modem's optional controls; SaveModemTuning sets them on the modem before storing them.
+	ModemTuning(ctx context.Context) (ModemTuning, error)
+	SaveModemTuning(ctx context.Context, in ModemTuningInput) (ModemTuning, error)
 
 	// RadioStats reports the modem's link counters; on the SPI path they are the radio's only health
 	// signal. False means there is no modem to report on, which must not be answered with zeroes.
@@ -705,11 +708,12 @@ type RepeaterRelayInput struct {
 	DedupeHold *float64                   `json:"dedupeHold"`
 }
 
-// RepeaterAdminInput is the Owner & access section; passwords are nil=keep, ""=clear.
+// RepeaterAdminInput is the Owner & access section; passwords are nil=keep, ""=clear, and the ones set must all differ.
 type RepeaterAdminInput struct {
-	OwnerInfo     string  `json:"ownerInfo"`
-	AdminPassword *string `json:"adminPassword"`
-	GuestPassword *string `json:"guestPassword"`
+	OwnerInfo        string  `json:"ownerInfo"`
+	AdminPassword    *string `json:"adminPassword"`
+	GuestPassword    *string `json:"guestPassword"`
+	ReadOnlyPassword *string `json:"readOnlyPassword"`
 }
 
 // RepeaterScopeInput is the region for its own adverts and replies (firmware default_scope): "everywhere" or "region:<name>" naming one of its regions.

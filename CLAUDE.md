@@ -26,7 +26,7 @@ regenerates `web/frontend/src/data/radio-presets.json` from it; don't hand-edit)
 |---|---|
 | Backend | Go 1.27+, **no CGO**, `modernc.org/sqlite`, `embed.FS` for the SPA |
 | Frontend | **React 19** (not Preact) + Vite 6 + TS 5.7, Tailwind v4, shadcn/ui (new-york), `react-router-dom@7`, `sonner`, Leaflet |
-| Mesh proto | `github.com/OwlShack/meshcore-go` v1.10.0 (plus `hardware/transport`, `hardware/sx12xx` and `hardware/openhop` at the same tag), pinned in `go.mod`. **No `go.work`** — add one only for lockstep library work and delete it before pushing; `GOWORK=off go build ./...` is the check |
+| Mesh proto | `github.com/OwlShack/meshcore-go` v1.12.0 (plus `hardware/transport`, `hardware/sx12xx` and `hardware/openhop` at the same tag), pinned in `go.mod`. **No `go.work`** — add one only for lockstep library work and delete it before pushing; `GOWORK=off go build ./...` is the check |
 | Real-time | WS `/api/ws`, topics `peers` `packets` `messages` `traces` `repeaterNeighbors` `discovered` `sensors` `telemetry` |
 | Local sensors | `periph.io/x/conn` + `periph.io/x/host` for I2C; `github.com/expr-lang/expr` for derived sensors |
 | Config | SQLite relational tables; config files are one-time imports |
@@ -35,7 +35,7 @@ regenerates `web/frontend/src/data/radio-presets.json` from it; don't hand-edit)
 
 ```bash
 ./build.sh           # from the repo root; SPA then version-stamped Go binary, mirrors CI
-go test -race ./...  # what CI runs (26 packages)
+go test -race ./...  # what CI runs (27 packages)
 screen -S meshcore -X quit; sleep 12
 screen -dmS meshcore bash -c 'exec ./OwlShack -vvv 2>&1 | tee /tmp/OwlShack2.log'
 python3 -c "import sqlite3; c=sqlite3.connect('file:meshcore.db?mode=ro', uri=True); print(c.execute('PRAGMA user_version').fetchone())"
@@ -165,7 +165,8 @@ internal/
   config/               Config types, load/marshal/validate/defaults, legacy import
   logging/ buildinfo/   slog setup; Version/Date set by build.sh
   node/companion/       channels, DMs, triggers, templater, identity
-  node/repeater/        the repeater we run: CLI, regions, ACL, adverts, delays
+  node/server/          what every server node shares: ACL, logins, requests, CLI, regions, replies, pushes
+  node/repeater/        the repeater we run: relaying, delays, neighbours, its own CLI keys
   client/repeater/      remote admin: login, status, CLI, path, neighbours, telemetry, ACL
   echo/ modem/ monitor/ tx echoes; KISS setup + stats; type-agnostic node poller
   mqtt/ trigger/        observer + wire formatting + JWT; triggers
@@ -239,7 +240,7 @@ is the place to look.
 - Status/Neighbors auto-fetch is once per page mount; after a long absence, hit Refresh.
 - Repeater and room sessions are in-memory — a restart drops every login.
 - Settings-section CLI `get`s run sequentially on purpose (half-duplex radio), though the client *could* correlate concurrent commands.
-- Go tests cover 26 packages; radio-facing paths are still manual. No frontend tests.
+- Go tests cover 27 packages; radio-facing paths are still manual. No frontend tests.
 - `MESHCORE_APP_FEATURES.md` is referenced by the docs but does not exist in the repo.
 
 ## Feature ideas not yet started

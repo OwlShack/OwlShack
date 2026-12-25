@@ -16,13 +16,14 @@ import { cn } from "@/lib/utils";
 import { RETRY_OPTS, MAX_RETRIES_OPTS } from "@/lib/monitorOptions";
 import { apiErrorMessage } from "@/lib/apiError";
 import {
-  SensorPushSettings,
+  PushSettings,
   pushDeltas,
   pushProblem,
   rowsFromSaved,
   type PushDelta,
+  type PushKind,
   type PushRow,
-} from "@/components/SensorPushSettings";
+} from "@/components/PushSettings";
 
 export interface MonitorMetadata {
   isRepeater?: boolean;
@@ -49,11 +50,16 @@ const INTERVAL_OPTS: { value: string; label: string }[] = [
   { value: "86400", label: "24 hours" },
 ];
 
-// A pushing sensor's watch is renewed at each poll and lasts at most 18 h, so its polls are shorter. Mirrors the server.
-const MAX_PUSH_INTERVAL = 64800;
-const PUSH_INTERVAL_OPTS = INTERVAL_OPTS.filter((o) => Number(o.value) <= MAX_PUSH_INTERVAL).map((o) =>
-  o.value === "0" ? { ...o, label: "Default (1h, 6h if refused)" } : o,
-);
+// A pushing node's watch is renewed at each poll, so its polls are shorter than the longest watch it keeps: 18 h for a sensor, 1 h for a repeater. Mirrors the server.
+const MAX_PUSH_INTERVAL: Record<PushKind, number> = { sensor: 64800, repeater: 3000 };
+const pushIntervalOpts = (kind: PushKind, defaultLabel: string) =>
+  INTERVAL_OPTS.filter((o) => Number(o.value) <= MAX_PUSH_INTERVAL[kind]).map((o) =>
+    o.value === "0" ? { ...o, label: defaultLabel } : o,
+  );
+const PUSH_INTERVAL_OPTS: Record<PushKind, typeof INTERVAL_OPTS> = {
+  sensor: pushIntervalOpts("sensor", "Default (1h, 6h if it won't push)"),
+  repeater: pushIntervalOpts("repeater", "Default (50 min, 6h if it won't push)"),
+};
 
 const PROBES = [
   { key: "status", label: "Status", hint: "battery, signal, traffic, uptime" },
@@ -147,10 +153,11 @@ export function MonitoringSettings({
     });
   };
 
-  const pushing = kind === "sensor" && push;
+  const pushKind: PushKind | null = kind === "companion" ? null : kind;
+  const pushing = pushKind !== null && push;
   const turnPush = (on: boolean) => {
     setPush(on);
-    if (on && Number(intervalSecs) > MAX_PUSH_INTERVAL) setIntervalSecs("0");
+    if (on && pushKind && Number(intervalSecs) > MAX_PUSH_INTERVAL[pushKind]) setIntervalSecs("0");
   };
 
   const save = useCallback(async () => {
@@ -176,10 +183,10 @@ export function MonitoringSettings({
       // Empty when all are on, so it stays the implicit "all" rather than a list.
       patch.monitorProbes = enabledProbes.length === PROBES.length ? [] : enabledProbes;
     }
-    // Push fields go only while push is on; left out, the stored choice stands for next time.
-    if (kind === "sensor") {
+    if (kind === "sensor") patch.repeaterPassword = password;
+    // The readings go only while push is on; left out, the stored choice stands for next time.
+    if (pushKind) {
       patch.monitorPush = push;
-      patch.repeaterPassword = password;
       if (pushing) patch.monitorPushDeltas = pushDeltas(pushRows);
     }
     try {
@@ -201,7 +208,20 @@ export function MonitoringSettings({
     } finally {
       setSaving(false);
     }
-  }, [base, kind, password, enabled, intervalSecs, retrySecs, maxRetries, probes, push, pushing, pushRows, companionRef, pubkey, onSaved]);
+  }, [base, kind, pushKind, password, enabled, intervalSecs, retrySecs, maxRetries, probes, push, pushing, pushRows, companionRef, pubkey, onSaved]);
+
+  const pushSettings = pushKind ? (
+    <PushSettings
+      kind={pushKind}
+      companionRef={companionRef}
+      pubkey={pubkey}
+      push={push}
+      onPushChange={turnPush}
+      rows={pushRows}
+      onRowsChange={setPushRows}
+      savedPush={!!base.monitor && !!base.monitorPush}
+    />
+  ) : null;
 
   return (
     <div className={cn("panel", className)}>
@@ -234,7 +254,7 @@ export function MonitoringSettings({
           <SelectField
             label="Fetch interval"
             value={intervalSecs}
-            options={pushing ? PUSH_INTERVAL_OPTS : INTERVAL_OPTS}
+            options={pushKind && push ? PUSH_INTERVAL_OPTS[pushKind] : INTERVAL_OPTS}
             onChange={setIntervalSecs}
           />
           <SelectField
@@ -257,9 +277,10 @@ export function MonitoringSettings({
 
         {kind === "repeater" ? (
           <>
+            {pushSettings}
             <PasswordField value={password} onChange={setPassword}>
-              Admin password unlocks full status + telemetry (location, environment
-              sensors). Guest password or blank gets base telemetry only.
+              The admin password, or the read-only one on MeshCore 1.19 or later, gets full
+              telemetry and can set up pushes. A guest password or blank gets basic telemetry only.
             </PasswordField>
 
             <div className="space-y-1.5">
@@ -294,19 +315,11 @@ export function MonitoringSettings({
           </>
         ) : kind === "sensor" ? (
           <>
-            <SensorPushSettings
-              companionRef={companionRef}
-              pubkey={pubkey}
-              push={push}
-              onPushChange={turnPush}
-              rows={pushRows}
-              onRowsChange={setPushRows}
-              savedPush={!!base.monitor && !!base.monitorPush}
-            />
+            {pushSettings}
             {push && (
               <PasswordField value={password} onChange={setPassword}>
-                Monitoring logs in with this to set up the push: the sensor's admin password, or blank if the
-                sensor has already given this companion access.
+                Monitoring logs in with this to set up the push: the sensor's admin password, its read-only one
+                (MeshCore 1.19 or later, without location), or blank if the sensor has already given this companion access.
               </PasswordField>
             )}
           </>

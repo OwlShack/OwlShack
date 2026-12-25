@@ -28,14 +28,15 @@ func (r *Repeater) allowForward(pkt *meshcore.Packet) bool {
 		if hops >= r.cfg.FloodMaxOr() {
 			return false
 		}
-		if pkt.RouteType() == meshcore.RouteTypeFlood && hops >= r.cfg.FloodMaxUnscopedOr() {
+		unscoped := pkt.RouteType() == meshcore.RouteTypeFlood || pkt.TransportCode1 == 0
+		if unscoped && hops >= r.cfg.FloodMaxUnscopedOr() {
 			return false
 		}
 		if pkt.PayloadType() == meshcore.PayloadTypeAdvert && hops >= r.cfg.FloodMaxAdvertOr() {
 			return false
 		}
 		// Firmware recv_pkt_region: an unknown transport code, or a plain flood "*" denies, is not relayed.
-		if r.node.Regions().FindFloodMatch(pkt) == nil {
+		if r.Node().Regions().FindFloodMatch(pkt) == nil {
 			return false
 		}
 
@@ -52,12 +53,9 @@ func (r *Repeater) allowForward(pkt *meshcore.Packet) bool {
 		}
 	}
 
-	// Wire size ~ header + pathLen byte + path + payload.
-	if r.airtime != nil {
-		r.txAirtimeMs.Add(uint64(r.airtime(2 + len(pkt.Path) + len(pkt.Payload))))
-	}
+	r.CountTxAirtime(pkt)
 	r.fwdCount.Add(1)
-	r.countTx(pkt.IsRouteFlood())
+	r.CountTx(pkt.IsRouteFlood())
 	return true
 }
 
@@ -138,7 +136,7 @@ func (r *Repeater) isLooped(pkt *meshcore.Packet) bool {
 		return false
 	}
 
-	id := r.node.Identity()
+	id := r.Node().Identity()
 	n := 0
 	for _, h := range pkt.PathHashes() {
 		if id.IsHashMatch(h) {

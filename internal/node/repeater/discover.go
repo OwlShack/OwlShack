@@ -29,7 +29,7 @@ func (r *Repeater) sendDiscover() error {
 		return err
 	}
 	// Zero-hop: direct route, no path — reaches direct neighbours only.
-	return r.sendPkt(&meshcore.Packet{
+	return r.SendPacket(&meshcore.Packet{
 		Header:  meshcore.MakeHeader(meshcore.RouteTypeDirect, meshcore.PayloadTypeControl, 0),
 		Payload: payload,
 	}, nil, 0)
@@ -57,12 +57,12 @@ func (r *Repeater) answerDiscover(pkt *meshcore.Packet, ctl *meshcore.Control) {
 	if err != nil || req.TypeFilter&(1<<meshcore.AdvertTypeRepeater) == 0 {
 		return // not asking about repeaters
 	}
-	if r.cfg.IsFwdDisabled() || r.isHidden() || !r.discoverLimiter.allow() {
+	if r.cfg.IsFwdDisabled() || r.isHidden() || !r.discoverLimiter.Allow() {
 		return
 	}
 	// ponytail: firmware's discovery_mod_timestamp freshness gate isn't modelled — we always answer.
 
-	pub := r.node.Identity().PublicKeyBytes()
+	pub := r.Node().Identity().PublicKeyBytes()
 	resp := meshcore.DiscoverResponse{NodeType: meshcore.AdvertTypeRepeater, Tag: req.Tag, PubKey: pub[:]}
 	if pkt.HasSignalInfo {
 		resp.SNR = pkt.SNR
@@ -74,11 +74,11 @@ func (r *Repeater) answerDiscover(pkt *meshcore.Packet, ctl *meshcore.Control) {
 
 	// Widened ×4 because multiple nodes answer the same request (firmware getRetransmitDelay*4, tx_delay_factor 0.5).
 	est := uint32(100) // ms fallback when no ToA estimator is available
-	if r.airtime != nil {
-		est = r.airtime(len(payload))
+	if ms, ok := r.EstAirtime(len(payload)); ok {
+		est = ms
 	}
 	delay := time.Duration(mrand.IntN(int(5*est/2)+1)) * 4 * time.Millisecond
-	if err := r.sendPkt(&meshcore.Packet{
+	if err := r.SendPacket(&meshcore.Packet{
 		Header:  meshcore.MakeHeader(meshcore.RouteTypeDirect, meshcore.PayloadTypeControl, 0),
 		Payload: payload,
 	}, nil, delay); err != nil {
@@ -107,7 +107,7 @@ func (r *Repeater) recordDiscoverResp(pkt *meshcore.Packet, ctl *meshcore.Contro
 
 	var pub [32]byte
 	copy(pub[:], resp.PubKey)
-	if pub == r.node.Identity().Identity.PublicKey() {
+	if pub == r.Node().Identity().Identity.PublicKey() {
 		return // don't record ourselves
 	}
 

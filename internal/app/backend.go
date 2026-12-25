@@ -15,6 +15,7 @@ import (
 	repeaterclient "github.com/OwlShack/OwlShack/internal/client/repeater"
 	"github.com/OwlShack/OwlShack/internal/config"
 	"github.com/OwlShack/OwlShack/internal/discover"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 	"github.com/OwlShack/OwlShack/internal/modem"
 	"github.com/OwlShack/OwlShack/internal/mqtt"
 	"github.com/OwlShack/OwlShack/internal/node/companion"
@@ -35,6 +36,7 @@ type backend struct {
 	repeater   *repeater.Repeater // the single running repeater node, or nil
 	db         *store.Store
 	stats      modem.StatsProvider
+	tuner      *modem.KissTuner // nil unless a KISS modem is connected
 	mux        *node.RadioMux
 	reload     func() error
 	// resetModem asks the supervisor for a reconnect; the same path a vanished serial port takes.
@@ -142,7 +144,7 @@ func sendErr(err error) error {
 	switch {
 	case errors.Is(err, node.ErrTxQueueFull):
 		return api.Failed(http.StatusServiceUnavailable, err)
-	case errors.Is(err, node.ErrTextTooLong):
+	case errors.Is(err, node.ErrTextTooLong), errors.Is(err, meshtext.ErrInvalidText):
 		return api.Failed(http.StatusUnprocessableEntity, err)
 	case errors.Is(err, companion.ErrUnknownChannel):
 		return api.Failed(http.StatusNotFound, err)
@@ -213,10 +215,10 @@ func (b *backend) Repeater(name string) (*api.RepeaterOps, bool) {
 		Subscription: func(pubkeyHex string) any {
 			sub, ok := rm.ActiveSubscription(pubkeyHex)
 			if !ok {
-				return map[string]any{"active": false, "refused": rm.SubscribeRefused(pubkeyHex)}
+				return map[string]any{"active": false, "problem": rm.PushProblem(pubkeyHex)}
 			}
-			// A refused renewal leaves the last watch running until it lapses, so both can be true.
-			return map[string]any{"active": true, "expires": sub.Expires, "scope": sub.Scope, "refused": rm.SubscribeRefused(pubkeyHex)}
+			// A refused renewal leaves the last watch running until it lapses, so an active watch can have a problem too.
+			return map[string]any{"active": true, "expires": sub.Expires, "scope": sub.Scope, "problem": rm.PushProblem(pubkeyHex)}
 		},
 		Regions: func(ctx context.Context, pubkeyHex string) (any, error) {
 			return remote(rm.ReadRegions(ctx, pubkeyHex, repeaterReqTimeout))
@@ -275,7 +277,8 @@ func remoteErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, repeaterclient.ErrRejected), errors.Is(err, repeaterclient.ErrRegionLoad), errors.Is(err, repeaterclient.ErrNoRegions):
+	case errors.Is(err, repeaterclient.ErrRejected), errors.Is(err, repeaterclient.ErrRegionLoad), errors.Is(err, repeaterclient.ErrNoRegions),
+		errors.Is(err, node.ErrTextTooLong), errors.Is(err, meshtext.ErrInvalidText):
 		return api.Invalid(err)
 	case errors.Is(err, repeaterclient.ErrBadPubkey):
 		status = http.StatusBadRequest

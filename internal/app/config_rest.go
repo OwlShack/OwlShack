@@ -117,6 +117,7 @@ func (b *backend) SaveSettings(ctx context.Context, in api.SettingsInput) error 
 				SetupComplete:       setup,
 				FloodRegions:        rows.settings.FloodRegions, // their own endpoint
 				FloodScope:          rows.settings.FloodScope,
+				KissTuning:          rows.settings.KissTuning, // their own endpoint
 			}
 			rows.settings = &row
 			return nil
@@ -635,6 +636,9 @@ func (b *backend) CreateRepeater(ctx context.Context, in api.RepeaterCreateInput
 	if strings.TrimSpace(in.AdminPassword) == "" {
 		return errors.New("admin password is required: a blank one grants admin to any node in range")
 	}
+	if err := checkPasswords(password{"admin password", in.AdminPassword, true}); err != nil {
+		return err
+	}
 
 	var row store.Repeater
 	return b.configMutate(ctx,
@@ -735,8 +739,40 @@ func (b *backend) UpdateRepeaterAdmin(ctx context.Context, in api.RepeaterAdminI
 		r.OwnerInfo = in.OwnerInfo
 		r.AdminPassword = keepSecret(in.AdminPassword, r.AdminPassword)
 		r.GuestPassword = keepSecret(in.GuestPassword, r.GuestPassword)
-		return nil
+		r.ReadOnlyPassword = keepSecret(in.ReadOnlyPassword, r.ReadOnlyPassword)
+		return checkPasswords(
+			password{"admin password", r.AdminPassword, in.AdminPassword != nil},
+			password{"guest password", r.GuestPassword, in.GuestPassword != nil},
+			password{"read-only password", r.ReadOnlyPassword, in.ReadOnlyPassword != nil},
+		)
 	})
+}
+
+// maxPasswordLen is the firmware's char password[16]: a login can't carry a longer one.
+const maxPasswordLen = 15
+
+// password is one of a server node's login passwords; changed is false for one the save leaves alone.
+type password struct {
+	name, value string
+	changed     bool
+}
+
+// checkPasswords is the firmware's rule that a login's password says which role it gets. Only a changed one is checked, so a pair saved before the rule never blocks another change.
+func checkPasswords(all ...password) error {
+	for i, p := range all {
+		if !p.changed || p.value == "" {
+			continue
+		}
+		if len(p.value) > maxPasswordLen {
+			return fmt.Errorf("%s is %d bytes, and a login carries at most %d", p.name, len(p.value), maxPasswordLen)
+		}
+		for j, other := range all {
+			if i != j && p.value == other.value {
+				return fmt.Errorf("%s must differ from the %s", p.name, other.name)
+			}
+		}
+	}
+	return nil
 }
 
 // SetRepeaterFloodScope is `region default`: the scope names one of its regions, whose flood it allows, or everywhere.
