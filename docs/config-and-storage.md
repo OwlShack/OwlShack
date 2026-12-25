@@ -30,6 +30,22 @@ sessions intact, no re-advert; log-level changes apply with zero restarts. A
 radio/connection change still restarts everything (modem reconnect);
 `listenAddr` needs a process restart.
 
+- **Rooms we host** (`rooms`, `internal/app/rooms.go`) are config like the
+  repeater, but there can be several, matched on reload by row id. Regions,
+  default region and home region apply to a running room; any other change
+  restarts that room alone. A room that cannot start is left out with its reason
+  in `GET /api/rooms` and the health problems, and never stops the others or the
+  radio. The reads answer resolved values for everything but `pathHashSize`,
+  which stays null while it inherits, and the reload diff compares resolved
+  values too, so saving what was shown restarts nothing.
+- **Room members and posts are not config.** `room_members` is each room's
+  access list (guests are never saved) with the `sync_since` of the newest post
+  the member has acknowledged; `room_posts` keeps the newest `keep_posts`. A
+  post's `post_timestamp` is the number members sync by, so it only ever rises:
+  `rooms.last_post_timestamp` holds the highest handed out, even after that post
+  is deleted. Both go with their room, and a write that arrives after a room is
+  deleted fails its foreign key and is only logged.
+
 - **Local sensors are not config.** `sensors` (provider, kind, name, options
   JSON, bindings JSON; the name unique ignoring case), `sensor_state` (one row per
   sensor: what a part like the BME680 has learned, replaced in place) and
@@ -622,6 +638,18 @@ GET  /api/companions/{name}/repeaters/{pubkey}/regions         (admin; repeaters
 POST /api/companions/{name}/rooms/{pubkey}/login             { password, syncSince? }
 GET|DELETE /api/companions/{name}/rooms/{pubkey}/session
 
+# The rooms we host, by row id. 404 for an id that isn't there, 409 while the
+# room isn't running (the reason is in "error"), 422 for a bad or missing field.
+GET  /api/rooms                                              (every configured room, running or not: problem says why not; readings null when there are none)
+GET  /api/rooms/{id}/posts?before=&limit=                    (newest first; before is a post id, limit 1-500, default 100)
+POST /api/rooms/{id}/posts                                   { text }   (written as the room; at most 150 bytes)
+DELETE /api/rooms/{id}/posts/{postId}
+GET  /api/rooms/{id}/members                                 (lastSeen and syncSince unix seconds; delivery upToDate | waiting | notHeard | stopped)
+PUT  /api/rooms/{id}/members/{pubkey}                        { permission }   (1 read-only, 2 read and write, 3 admin; full key, and only someone already in the list)
+DELETE /api/rooms/{id}/members/{pubkey}
+POST /api/rooms/{id}/advert                                  { mode: flood | zero-hop }
+DELETE /api/rooms/{id}/stats                                 (the packet counters; posts received and pushed stay, as in the firmware)
+
 # Per-resource config REST. Reads are scoped + secret-redacted (privateKeySet /
 # passwordSet booleans, never the raw secret). Writes validate the whole
 # assembled config before persisting (by surrogate id) and reload. There is NO
@@ -633,6 +661,9 @@ PUT  /api/config/repeater/scope                              { floodScope }   (e
 PUT  /api/config/repeater/home                               { region }       ("*" for none; a label, as `region home`)
 PUT  /api/config/regions                                     { regions: [{name, parent}], floodScope }   (the list and default together; both required, every parent too)
 GET|POST /api/discover/regions                               (Discover nearby: POST starts or joins a run, 503 without a companion; poll GET for phase listening|asking|done)
+GET|POST /api/config/rooms                                   (POST { name, adminPassword, guestPassword, allowReadOnly, privateKey? }; guestPassword "" lets anyone post)
+PUT|DELETE /api/config/rooms/{id}                            (PUT: every setting but the regions, all required; a null number is the default, a null secret keeps the stored one)
+PUT  /api/config/rooms/{id}/regions                          { regions: [{name, parent, denyFlood}], homeRegion, floodScope }   (all required; "*" for no home region)
 GET  /api/config/mqtt                                        (feed settings; nodeKind, companion by id)
 PUT  /api/config/mqtt
 GET  /api/config/mqtt/brokers

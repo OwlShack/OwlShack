@@ -432,7 +432,7 @@ the node's own voltage and temperature, and a longer path sends channel 1
 alone. Channel 0 is refused: the firmware's LPP reader treats it as the
 end of the data.
 
-## Room servers (chat — "talking" is implemented; management UI is not)
+## Room servers (using a remote one)
 
 A room server (peer type `ROOM`) hosts a server-stored chat: clients log in
 (ANON_REQ), **post** via plain DMs, and the server **pushes** stored posts back
@@ -510,6 +510,53 @@ existing `MessageGroup` sender rendering already handles that.
     telemetry, so `monitorKind` maps ROOM to the companion collector.
 - **Still not done**: auto re-join on startup, and surfacing the keep-alive
   ACK's unsynced-post count (we don't listen for that ACK).
+
+## Room servers (the ones we host, internal/node/room)
+
+A port of `examples/simple_room_server` at companion-v1.19.0 on the shared
+`internal/node/server` (logins, ACL, CLI, regions, adverts). Any number run on
+one radio. What to keep:
+
+- **Login** answers 13 bytes with firmware level 1. The admin password gives
+  admin, the room password read-write, and anything else read-only if
+  `allow.read.only` is on, else silence. A blank password from a known client
+  keeps its role and its `sync_since`; any other login replaces `sync_since`.
+- **A `TXT_TYPE_PLAIN` text is a post**, from an admin too; only the CLI types
+  reach the CLI, for admins. A guest's text gets no answer. A retry is ACKed
+  again and not stored again. Text is cut at 150 bytes (`MAX_POST_TEXT_LEN` less
+  the `StrHelper::strncpy` NUL). Role 1 can post: the firmware refuses only guests.
+- **Push**: one loop per room, one client's turn at a time. A post waits 6 s
+  (`POST_SYNC_DELAY_SECS`), a login or new post holds pushes 2 s, pushes are
+  1.2 s apart, 150 ms after a client with nothing to get. A client is sent its
+  oldest unsynced post, never its own, and the next only after the ACK, which is
+  keyed by **the client's** public key and is what moves `sync_since`. The ACK
+  may come bare, as a multi-ack or in a PATH. It is given 12 s by flood, or 4 s
+  plus 2 s for each hop and one more. Three misses stop the pushes until the
+  client is heard again.
+- **Keep-alive** (0x02) is answered only when it came direct and a route is
+  known: an ACK with the unsynced count as a fifth byte.
+- Status, telemetry and the access list (admins only) are answered. Anything
+  else, neighbours and owner info included, is silence.
+- A room never relays.
+
+Where we differ on purpose: members, `sync_since` and posts survive a restart
+(the firmware keeps 32 posts in RAM), but as there nothing is pushed to a client
+until it is heard; a new member is offered the newest 32 posts it lacks, not the
+whole history; a post's age is judged by when we received it, as its timestamp
+can run ahead of the clock; an empty post is ACKed and not kept; a read-only
+guest never takes a member's place in a full room; `ro.password` is not
+supported, as the firmware stores it and never reads it.
+
+## Nodes on one radio hear each other
+
+Companions, the repeater and rooms take their radio from the mux with
+`node.WithSiblingPackets()`, so each gets a local copy of what the others send
+once it has gone out. A local copy has no SNR or RSSI (store null, never 0) and
+0 hops, is never relayed, and is not counted as received; the repeater keeps it
+out of its neighbours. A repeater's echo of the same packet is then a duplicate.
+The MQTT observer and the packet log use radios without it: they report what was
+on the air. Two of our bots that trigger each other loop as two radios would,
+each reply costing a transmission.
 
 ## The MeshCore app over TCP (internal/companionapp)
 

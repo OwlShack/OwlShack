@@ -7,6 +7,14 @@ top until tagged.
 
 ### Added
 
+- **OwlShack can host room servers.** Add as many rooms as you like on the one radio, each with its
+  own name, passwords and regions. People join from the MeshCore app or another OwlShack, and the
+  room sends them the posts they missed. Unlike a room on a MeshCore board, posts and members are
+  still there after a restart. You can read, write and delete posts and manage members from the web
+  page.
+- **The companions, repeater and rooms on one OwlShack now hear each other directly.** They can
+  message each other, log in to each other and share channels without another repeater nearby. Such
+  a message shows no signal reading, as it never crossed the air to get to you.
 - **Your repeater can stand by for a repeater beside it and relay only what that one misses.** In
   the repeater's Settings, under Relay policy, add the other repeater to Ignore and dedupe as
   Dedupe, and each packet goes on air once instead of twice. Status shows Backup relays, the
