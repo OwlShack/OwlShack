@@ -168,6 +168,12 @@ func (c *Companion) sendDM(pubkeyHex, text string, fallbackHashSize uint8, ackTi
 		return fmt.Errorf("%w: message is %d bytes, over the %d-byte limit (multibyte characters cost more than one)", node.ErrTextTooLong, len(text), MaxDMTextBytes)
 	}
 
+	if len(text) > meshtext.MaxRoomPost {
+		if p, err := c.store.Peers.GetByPubKey(context.Background(), pubkeyBytes); err == nil && p != nil && p.Type == "ROOM" {
+			return fmt.Errorf("%w: post is %d bytes, over the %d a room keeps (multibyte characters cost more than one)", node.ErrTextTooLong, len(text), meshtext.MaxRoomPost)
+		}
+	}
+
 	if err := meshtext.Check(text); err != nil {
 		return err
 	}

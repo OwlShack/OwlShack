@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   Battery,
-  CircleDashed,
   Clock,
   Copy,
   Inbox,
@@ -11,8 +10,6 @@ import {
   Network,
   Plus,
   RefreshCw,
-  RotateCcw,
-  Save,
   Send,
   Settings as SettingsIcon,
   Shield,
@@ -50,6 +47,14 @@ import {
 import { Field, TextField, SelectField, SwitchRow, PATH_HASH_SIZE_OPTIONS } from "@/components/ConfigFields";
 import { PositionPicker, round6 } from "@/components/PositionPicker";
 import { PeerListField, isRepeaterPeer } from "@/components/PeerPicker";
+import {
+  ClearStatsButton,
+  Empty,
+  PasswordField,
+  RefreshButton,
+  SectionSave,
+  TabToolbar,
+} from "@/components/NodeUI";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { Button } from "@/components/ui/button";
 import { HeaderButton } from "@/components/HeaderButton";
@@ -59,7 +64,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
@@ -336,62 +340,6 @@ export function RepeaterNodePage() {
   );
 }
 
-function TabToolbar({
-  label,
-  count,
-  children,
-}: {
-  label: string;
-  count?: number;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <div className="flex items-baseline gap-3">
-        <span className="label-overline hidden sm:inline">{label}</span>
-        {count !== undefined && count > 0 && (
-          <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground/70 tabular-nums">
-            {count}
-          </span>
-        )}
-      </div>
-      <div className="flex items-center gap-2">{children}</div>
-    </div>
-  );
-}
-
-function RefreshButton({
-  spinning,
-  disabled,
-  onClick,
-}: {
-  spinning: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={onClick}
-      disabled={disabled}
-      className="rounded-none font-mono text-[10px] uppercase tracking-[0.12em]"
-    >
-      <RefreshCw className={cn("size-3", spinning && "animate-spin")} />
-      refresh
-    </Button>
-  );
-}
-
-function Empty({ text }: { text: string }) {
-  return (
-    <div className="flex flex-col items-center gap-2 py-10 text-muted-foreground">
-      <CircleDashed className="size-5" />
-      <span className="font-mono text-[11px] uppercase tracking-[0.12em]">{text}</span>
-    </div>
-  );
-}
-
 function StatusTab({
   stats,
   running,
@@ -404,9 +352,7 @@ function StatusTab({
   onRefresh: () => void;
 }) {
   const dash = "—";
-  const [confirmClear, setConfirmClear] = useState(false);
   const clearStats = async () => {
-    setConfirmClear(false);
     try {
       await configApi.clearRepeaterStats();
       toast.success("Stats reset");
@@ -418,28 +364,7 @@ function StatusTab({
   return (
     <div className="space-y-4">
       <TabToolbar label="live relay stats · auto-refreshes every 5s">
-        {confirmClear ? (
-          <div className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em]">
-            <span className="text-muted-foreground mr-1">Reset counters?</span>
-            <Button variant="destructive" size="xs" onClick={clearStats} className="font-mono uppercase tracking-widest">
-              yes
-            </Button>
-            <Button variant="ghost" size="xs" onClick={() => setConfirmClear(false)} className="font-mono uppercase tracking-widest">
-              no
-            </Button>
-          </div>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setConfirmClear(true)}
-            disabled={!running || !stats}
-            className="rounded-none font-mono text-[10px] uppercase tracking-[0.12em]"
-          >
-            <RotateCcw className="size-3" />
-            clear stats
-          </Button>
-        )}
+        <ClearStatsButton disabled={!running || !stats} onClear={clearStats} />
         <RefreshButton spinning={refreshing} disabled={!running} onClick={onRefresh} />
       </TabToolbar>
       {!stats ? (
@@ -1260,74 +1185,6 @@ function SettingsTab({ rep, reload, peers }: { rep: ConfigRepeater; reload: () =
         </div>
       </section>
     </div>
-  );
-}
-
-function SectionSave({
-  busy,
-  disabled,
-  onClick,
-}: {
-  busy: boolean;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <div className="flex justify-end">
-      <Button
-        size="sm"
-        onClick={onClick}
-        disabled={disabled}
-        className="rounded-none font-mono text-[11px] uppercase tracking-[0.12em]"
-      >
-        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-        save
-      </Button>
-    </div>
-  );
-}
-
-type PwState = { value: string; dirty: boolean };
-
-// Empty + untouched = keep; typed = set; explicit clear = remove.
-function PasswordField({
-  label,
-  isSet,
-  state,
-  onState,
-}: {
-  label: string;
-  isSet: boolean;
-  state: PwState;
-  onState: (s: PwState) => void;
-}) {
-  const willClear = state.dirty && state.value === "";
-  const hint = willClear
-    ? "will be removed on save"
-    : isSet
-      ? "leave blank to keep the current password"
-      : "optional";
-  return (
-    <Field label={label} hint={hint}>
-      <div className="flex items-center gap-2">
-        <Input
-          type="password"
-          value={state.value}
-          onChange={(e) => onState({ value: e.target.value, dirty: true })}
-          placeholder={isSet ? "•••••• set" : "none"}
-          className="h-9 font-mono text-base md:text-sm rounded-none border-border bg-background"
-        />
-        {isSet && !willClear && (
-          <button
-            type="button"
-            onClick={() => onState({ value: "", dirty: true })}
-            className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-muted-foreground hover:text-destructive"
-          >
-            clear
-          </button>
-        )}
-      </div>
-    </Field>
   );
 }
 

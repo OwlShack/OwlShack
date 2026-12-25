@@ -7,6 +7,14 @@ top until tagged.
 
 ### Added
 
+- **OwlShack can host room servers.** Add as many rooms as you like on the one radio, each with its
+  own name, passwords and regions. People join from the MeshCore app or another OwlShack, and the
+  room sends them the posts they missed. Unlike a room on a MeshCore board, posts and members are
+  still there after a restart. You can read, write and delete posts and manage members from the web
+  page.
+- **The companions, repeater and rooms on one OwlShack now hear each other directly.** They can
+  message each other, log in to each other and share channels without another repeater nearby. Such
+  a message shows no signal reading, as it never crossed the air to get to you.
 - **Your repeater can stand by for a repeater beside it and relay only what that one misses.** In
   the repeater's Settings, under Relay policy, add the other repeater to Ignore and dedupe as
   Dedupe, and each packet goes on air once instead of twice. Status shows Backup relays, the
@@ -26,7 +34,6 @@ top until tagged.
 - **Your repeater can send its sensor readings when they change.** A client logged in with
   read-only access or above can subscribe for up to an hour at a time, and is sent new readings
   within a minute of a change it asked about. The repeater needs a region to send them in.
-
 - **Watch a sensor for movement.** A MeshCore 1.19 sensor with GPS can push its readings when it has
   moved further than the distance you set, under Push changes in its Monitoring settings. It needs
   the sensor's admin password saved.
@@ -61,6 +68,9 @@ top until tagged.
 - **Long command replies from your repeater reach MeshCore 1.19 devices.** A reply cut in the middle
   of an accented letter or emoji would have been thrown away.
 - **Duplicate packet counts your repeater reports stop at 65535 instead of starting again at 0.**
+- **The message box counts bytes, as the radio does**, so accents and emoji no longer let you type
+  a message that is then refused. A post to a room stops at the 150 bytes a room keeps; the last
+  letter of a longer one used to be lost.
 - **A long contact name saved from the MeshCore app is kept to the length devices can hold.**
 - **A room's Monitoring tab no longer offers settings that only work on repeaters.**
 - **On SPI radios, Radio Health now shows dropped receive packets as Queue full (oldest).** The

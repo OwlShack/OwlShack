@@ -136,6 +136,15 @@ func (s *Server) dropClientState(clientPub [32]byte) {
 	s.subs.Lock()
 	delete(s.subs.m, clientPub)
 	s.subs.Unlock()
+	if s.opts.OnForget != nil {
+		s.opts.OnForget(clientPub)
+	}
+}
+
+// RouteHops is how many hops SendToClient would go direct over; false when it would flood.
+func (s *Server) RouteHops(clientPub [32]byte) (int, bool) {
+	routeType, pathLen, _ := s.route(clientPub)
+	return int(pathLen & 63), routeType == meshcore.RouteTypeDirect
 }
 
 // HasRoute reports whether SendToClient would go direct.

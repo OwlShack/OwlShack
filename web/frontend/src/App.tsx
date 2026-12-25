@@ -88,6 +88,12 @@ const RepeaterNodePage = lazy(() =>
     default: m.RepeaterNodePage,
   })),
 );
+const RoomsPage = lazy(() =>
+  import("@/pages/RoomsPage").then((m) => ({ default: m.RoomsPage })),
+);
+const RoomDetailPage = lazy(() =>
+  import("@/pages/RoomDetailPage").then((m) => ({ default: m.RoomDetailPage })),
+);
 // Lazy so Leaflet, pulled in by the position picker, stays out of the main bundle.
 const SetupWizard = lazy(() =>
   import("@/components/SetupWizard").then((m) => ({ default: m.SetupWizard })),
@@ -146,6 +152,8 @@ export function App() {
           <Route path="/discover" element={<DiscoverPage />} />
           <Route path="/settings" element={<RadioPage />} />
           <Route path="/repeater" element={<RepeaterNodePage />} />
+          <Route path="/rooms" element={<RoomsPage />} />
+          <Route path="/rooms/:id" element={<RoomDetailPage />} />
           <Route path="/companions" element={<CompanionsPage />} />
           <Route path="/companions/:ref" element={<CompanionDetailPage />} />
           <Route

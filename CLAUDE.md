@@ -27,7 +27,7 @@ regenerates `web/frontend/src/data/radio-presets.json` from it; don't hand-edit)
 | Backend | Go 1.27+, **no CGO**, `modernc.org/sqlite`, `embed.FS` for the SPA |
 | Frontend | **React 19** (not Preact) + Vite 6 + TS 5.7, Tailwind v4, shadcn/ui (new-york), `react-router-dom@7`, `sonner`, Leaflet |
 | Mesh proto | `github.com/OwlShack/meshcore-go` v1.12.0 (plus `hardware/transport`, `hardware/sx12xx` and `hardware/openhop` at the same tag), pinned in `go.mod`. **No `go.work`** — add one only for lockstep library work and delete it before pushing; `GOWORK=off go build ./...` is the check |
-| Real-time | WS `/api/ws`, topics `peers` `packets` `messages` `traces` `repeaterNeighbors` `discovered` `sensors` `telemetry` |
+| Real-time | WS `/api/ws`, topics `peers` `packets` `messages` `traces` `repeaterNeighbors` `discovered` `sensors` `telemetry` `rooms` |
 | Local sensors | `periph.io/x/conn` + `periph.io/x/host` for I2C; `github.com/expr-lang/expr` for derived sensors |
 | Config | SQLite relational tables; config files are one-time imports |
 
@@ -35,7 +35,7 @@ regenerates `web/frontend/src/data/radio-presets.json` from it; don't hand-edit)
 
 ```bash
 ./build.sh           # from the repo root; SPA then version-stamped Go binary, mirrors CI
-go test -race ./...  # what CI runs (27 packages)
+go test -race ./...  # what CI runs (29 packages)
 screen -S meshcore -X quit; sleep 12
 screen -dmS meshcore bash -c 'exec ./OwlShack -vvv 2>&1 | tee /tmp/OwlShack2.log'
 python3 -c "import sqlite3; c=sqlite3.connect('file:meshcore.db?mode=ro', uri=True); print(c.execute('PRAGMA user_version').fetchone())"
@@ -151,7 +151,7 @@ direct neighbour (0 hops), non-empty = multi-hop. Route from
 ## Repo layout
 
 Two independent axes: **`internal/node/<type>`** = personalities we *run* (own
-identity, lifecycle, handlers — `companion`, `repeater`); **`internal/client/<type>`**
+identity, lifecycle, handlers — `companion`, `repeater`, `room`, the last two on the shared `server`); **`internal/client/<type>`**
 = protocol clients driving *remote* nodes (`repeater`, which also serves sensors
 and rooms). A running node uses clients; never the reverse.
 
@@ -167,6 +167,7 @@ internal/
   node/companion/       channels, DMs, triggers, templater, identity
   node/server/          what every server node shares: ACL, logins, requests, CLI, regions, replies, pushes
   node/repeater/        the repeater we run: relaying, delays, neighbours, its own CLI keys
+  node/room/            the rooms we host: posts, ACK-gated pushes, members
   client/repeater/      remote admin: login, status, CLI, path, neighbours, telemetry, ACL
   echo/ modem/ monitor/ tx echoes; KISS setup + stats; type-agnostic node poller
   mqtt/ trigger/        observer + wire formatting + JWT; triggers
@@ -196,6 +197,7 @@ safe future cleanup.
 - `traces` — `{companion, tag, hops, path, hopSNRs, snr}`; `repeaterNeighbors` — `{pubkey, name, snr, secsAgo}`.
 - `discovered` — one discovery answer, `{pubkey, name, type, snr, reportedSnr, heard}`; `sensors` — every sensor's `api.SensorStatus`, pushed whole after each poll pass.
 - `telemetry` — a monitored remote sensor's push, `{companion, companionId, pubkey, readings, receivedAt}`.
+- `rooms` — flat too: `{action:"post", ...post}`, `{action:"postDeleted", roomId, id}`, `{action:"members", roomId}` (fetch them again).
 
 The hub pings every 50 s with a 75 s read deadline. Clients may send
 `{"action":"ping"}` and get `{"topic":"pong"}` — `useWebSocket` uses it to spot
@@ -230,6 +232,7 @@ is the place to look.
 | Repeater login succeeds but stays on the login screen | `loggedIn` derivation in `RepeaterDetailPage.tsx` — presence of `pubkeyHex`. Don't change it without `api/repeater.go`. |
 | Settings load shows a blank value | Wrong CLI command name. Check `CommonCLI.cpp`; there are no combined commands like `get coords`. |
 | Threads list shows repeaters | `isRepeater` on the conversation row, set by `routes_conversations.go`. |
+| A room we host pushes nothing to a member | `delivery` in `GET /api/rooms/{id}/members`: `notHeard` since the room started, or `stopped` after 3 unanswered pushes. Both clear when it is next heard. |
 | Room posts stop mid-backlog | The push stream is ACK-gated — `handleRoomPush` must ACK hashing **our** pubkey. |
 | "Works on one repeater but not another" | Different admin passwords; the Settings tab is admin-only. |
 | Wrong password vs unreachable | Indistinguishable: ~10 s timeout either way, the firmware drops both. |
@@ -238,14 +241,15 @@ is the place to look.
 ## Known limitations / tech debt
 
 - Status/Neighbors auto-fetch is once per page mount; after a long absence, hit Refresh.
-- Repeater and room sessions are in-memory — a restart drops every login.
+- Sessions on remote repeaters and rooms are in-memory — a restart drops every login.
+- A hosted room can't be a telemetry node: `telemetry_map.node_kind` is CHECKed to companion or repeater, so it answers with the board's own readings only.
 - Settings-section CLI `get`s run sequentially on purpose (half-duplex radio), though the client *could* correlate concurrent commands.
-- Go tests cover 27 packages; radio-facing paths are still manual. No frontend tests.
+- Go tests cover 29 packages; radio-facing paths are still manual. No frontend tests.
 - `MESHCORE_APP_FEATURES.md` is referenced by the docs but does not exist in the repo.
 
 ## Feature ideas not yet started
 
 No auth on the REST/UI at all (the biggest real gap for a tool that can
 reconfigure repeaters) - push notifications (the PWA is installability-only) -
-hosting a room server or sensor node - OTA firmware update (`start ota`) -
+hosting a sensor node - OTA firmware update (`start ota`) -
 multi-repeater batch operations - room auto re-join on startup.
