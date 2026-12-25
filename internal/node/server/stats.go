@@ -139,10 +139,10 @@ func (s *Server) routeCounters() node.RouteStats {
 	if s.routeStats == nil {
 		return node.RouteStats{}
 	}
-	r := s.routeStats()
 	s.mu.Lock()
-	b := s.statsBase
+	b := s.statsBase // read first, so a `clear stats` meanwhile can't leave it ahead of r
 	s.mu.Unlock()
+	r := s.routeStats()
 	r.FloodReceived -= b.FloodReceived
 	r.DirectReceived -= b.DirectReceived
 	r.FloodDuplicates -= b.FloodDuplicates

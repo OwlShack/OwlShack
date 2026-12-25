@@ -268,7 +268,7 @@ export function RadioPage() {
             </div>
           </section>
 
-          <ModemTuningSection />
+          <ModemTuningSection key={settings?.connection} />
 
           <FloodRegionsSection
             regions={floodRegions}

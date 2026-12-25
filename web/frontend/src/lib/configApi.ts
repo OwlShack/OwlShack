@@ -532,9 +532,9 @@ export const configApi = {
   putSettings: (input: SettingsInput) => request("/api/config/settings", "PUT", input),
   putFloodRegions: (regions: FloodRegion[], floodScope: FloodScope) =>
     request("/api/config/regions", "PUT", { regions, floodScope }),
+  putModemTuning: (input: ModemTuningInput) => requestJSON<ModemTuning>("/api/config/modem", "PUT", input),
   // The radio hats this binary knows how to wire. Empty until the backend is
   // up, which the UI shows as "no boards" rather than an empty picker.
-  putModemTuning: (input: ModemTuningInput) => request("/api/config/modem", "PUT", input),
   getSpiBoards: () => requestJSON<SpiBoard[]>("/api/spi/boards", "GET"),
   getSerialPorts: () => requestJSON<SerialPort[]>("/api/serial/ports", "GET"),
   putMqtt: (input: MqttInput) => request("/api/config/mqtt", "PUT", input),

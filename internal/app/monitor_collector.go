@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -180,7 +181,9 @@ func (rc *repeaterCollector) Collect(ctx context.Context, t monitor.Target) (*mo
 		return nil, fmt.Errorf("companion %q is not running", t.CompanionID)
 	}
 	watch := rc.pushWatch(ctx, c.ID(), t.Pubkey)
-	if watch() == nil {
+	if w, err := watch(); err != nil {
+		return nil, err
+	} else if w == nil {
 		rc.stopPush(ctx, c.Repeaters(), t.Pubkey)
 	}
 	return rc.collectAndWatch(ctx, c.Repeaters(), t, c.ID(), nodeName(c, t.Pubkey), watch)
@@ -323,7 +326,10 @@ func probeEnabled(probes []string, name string) bool {
 
 // login uses the admin password stored on the contact, blank when the repeater has none.
 func (rc *repeaterCollector) login(ctx context.Context, client pollClient, t monitor.Target, companionID int64) error {
-	password := rc.password(ctx, companionID, t.Pubkey)
+	password, err := rc.password(ctx, companionID, t.Pubkey)
+	if err != nil {
+		return err
+	}
 	pubkeyHex := hex.EncodeToString(t.Pubkey)
 	key := quietKey(companionID, pubkeyHex)
 	if _, err := client.SendLogin(pubkeyHex, password, monitorLoginTimeout); err != nil {
@@ -338,11 +344,15 @@ func (rc *repeaterCollector) login(ctx context.Context, client pollClient, t mon
 }
 
 // password is the one saved on the contact, blank when there is none.
-func (rc *repeaterCollector) password(ctx context.Context, companionID int64, pubkey []byte) string {
-	if contact, err := rc.db.Contacts.Get(ctx, companionID, pubkey); err == nil && contact != nil {
-		return contact.Metadata.RepeaterPassword
+func (rc *repeaterCollector) password(ctx context.Context, companionID int64, pubkey []byte) (string, error) {
+	ct, err := rc.db.Contacts.Get(ctx, companionID, pubkey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
 	}
-	return ""
+	if err != nil {
+		return "", err
+	}
+	return ct.Metadata.RepeaterPassword, nil
 }
 
 // quietKey is per companion, as each companion's client holds its own session.
@@ -501,13 +511,17 @@ type pushClient interface {
 	SetPushProblem(pubkeyHex string, p repeater.PushProblem)
 }
 
+// pushWanted is the readings a contact wants pushed, nil for none; a failed read is an error, never "none".
+type pushWanted func() ([]store.PushDelta, error)
+
 // pushWatch reads what the contact wants pushed, nil for nothing; it is read again before subscribing, so a poll in flight when push is turned off doesn't start a watch after the stop.
-func (rc *repeaterCollector) pushWatch(ctx context.Context, companionID int64, pubkey []byte) func() []store.PushDelta {
-	return func() []store.PushDelta {
-		if ct := pushContact(ctx, rc.db, companionID, pubkey); ct != nil {
-			return ct.Metadata.MonitorPushDeltas
+func (rc *repeaterCollector) pushWatch(ctx context.Context, companionID int64, pubkey []byte) pushWanted {
+	return func() ([]store.PushDelta, error) {
+		ct, err := pushContact(ctx, rc.db, companionID, pubkey)
+		if ct == nil {
+			return nil, err
 		}
-		return nil
+		return ct.Metadata.MonitorPushDeltas, nil
 	}
 }
 
@@ -529,36 +543,49 @@ func (sc *sensorCollector) Collect(ctx context.Context, t monitor.Target) (*moni
 		return nil, fmt.Errorf("companion %q is not running", t.CompanionID)
 	}
 	watch := sc.admin.pushWatch(ctx, c.ID(), t.Pubkey)
-	if watch() == nil {
+	if w, err := watch(); err != nil {
+		return nil, err
+	} else if w == nil {
 		sc.admin.stopPush(ctx, c.Repeaters(), t.Pubkey)
 		return sc.plain.Collect(ctx, t)
 	}
 	return sc.collect(ctx, c.Repeaters(), t, c.ID(), nodeName(c, t.Pubkey), watch)
 }
 
-func (sc *sensorCollector) collect(ctx context.Context, client pushClient, t monitor.Target, companionID int64, name string, watch func() []store.PushDelta) (*monitor.CollectResult, error) {
+func (sc *sensorCollector) collect(ctx context.Context, client pushClient, t monitor.Target, companionID int64, name string, watch pushWanted) (*monitor.CollectResult, error) {
 	t.Probes = []string{"telemetry"}
 	return sc.admin.collectAndWatch(ctx, client, t, companionID, name, watch)
 }
 
 // collectAndWatch polls the node, then renews its watch; a watch that can't be had costs none of the readings.
-func (rc *repeaterCollector) collectAndWatch(ctx context.Context, client pushClient, t monitor.Target, companionID int64, name string, watch func() []store.PushDelta) (*monitor.CollectResult, error) {
+func (rc *repeaterCollector) collectAndWatch(ctx context.Context, client pushClient, t monitor.Target, companionID int64, name string, watch pushWanted) (*monitor.CollectResult, error) {
 	res, err := rc.collect(ctx, client, t, companionID, name)
 	if err != nil {
 		return nil, err
 	}
-	if watch() == nil {
+	w, err := watch()
+	if err == nil && len(w) > 0 {
+		gap(ctx)
+		w, err = watch()
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			rc.log.Warn("push not renewed", "pubkey", hex.EncodeToString(t.Pubkey), "error", err)
+		}
+		res.RetryFailure = true
 		return res, nil
 	}
-	gap(ctx)
-	w := watch()
 	if len(w) == 0 {
 		return res, nil
 	}
 	pubkeyHex := hex.EncodeToString(t.Pubkey)
 	if s := client.Session(pubkeyHex); !s.CanSubscribe() && time.Since(s.LoggedInAt) > freshLogin {
 		// The saved password may be a better one than the login held was made with.
-		if _, err := client.SendLogin(pubkeyHex, rc.password(ctx, companionID, t.Pubkey), monitorLoginTimeout); err != nil {
+		password, err := rc.password(ctx, companionID, t.Pubkey)
+		if err == nil {
+			_, err = client.SendLogin(pubkeyHex, password, monitorLoginTimeout)
+		}
+		if err != nil {
 			rc.log.Debug("login for pushes failed, keeping the one held", "pubkey", pubkeyHex, "error", err)
 		}
 		gap(ctx)
@@ -649,12 +676,18 @@ func pollPushingSoon(mon *monitor.Service, db *store.Store, companions []*compan
 
 // pushContact is the contact while it still asks for pushes, else nil: a watch can outlive its settings (a deleted contact, a stop the
 // node never heard), and its pushes are then not ours to keep.
-func pushContact(ctx context.Context, db *store.Store, companionID int64, pubkey []byte) *store.Contact {
+func pushContact(ctx context.Context, db *store.Store, companionID int64, pubkey []byte) (*store.Contact, error) {
 	ct, err := db.Contacts.Get(ctx, companionID, pubkey)
-	if err != nil || !ct.Metadata.Monitor || !ct.Metadata.MonitorPush {
-		return nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	return ct
+	if err != nil {
+		return nil, err
+	}
+	if !ct.Metadata.Monitor || !ct.Metadata.MonitorPush {
+		return nil, nil
+	}
+	return ct, nil
 }
 
 // pushRecorder stores a node's push in Monitoring as it arrives.
@@ -664,7 +697,10 @@ func pushRecorder(mon *monitor.Service, db *store.Store) func(c *companion.Compa
 		if err != nil {
 			return
 		}
-		ct := pushContact(context.Background(), db, c.ID(), pk)
+		ct, err := pushContact(context.Background(), db, c.ID(), pk)
+		if err != nil {
+			slog.Warn("push not recorded", "component", "monitor", "pubkey", pubkeyHex, "error", err)
+		}
 		if ct == nil {
 			return
 		}

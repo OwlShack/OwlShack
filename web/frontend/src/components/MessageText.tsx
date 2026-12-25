@@ -234,7 +234,7 @@ function UrlLink({ url }: { url: string }) {
         <button
           type="button"
           onClick={(e) => e.stopPropagation()}
-          className="break-all text-info underline decoration-dotted underline-offset-2 hover:text-info/80"
+          className="break-all text-left text-info underline decoration-dotted underline-offset-2 hover:text-info/80"
         >
           {url}
         </button>

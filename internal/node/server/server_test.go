@@ -477,6 +477,20 @@ func TestCNumbers(t *testing.T) {
 	}
 }
 
+// A `clear stats` landing while the counters are read must not take a count below zero, which wraps to a huge one.
+func TestRouteCounters_ClearedMidRead(t *testing.T) {
+	s := &Server{}
+	s.routeStats = func() node.RouteStats {
+		s.mu.Lock()
+		s.statsBase = node.RouteStats{FloodReceived: 7}
+		s.mu.Unlock()
+		return node.RouteStats{FloodReceived: 5}
+	}
+	if got := s.routeCounters().FloodReceived; got != 5 {
+		t.Errorf("FloodReceived = %d, want 5", got)
+	}
+}
+
 // TestClearStats zeroes the counters.
 func TestClearStats(t *testing.T) {
 	r := newTestServer(t, Settings{})
