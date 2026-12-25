@@ -29,6 +29,8 @@ top until tagged.
 
 ### Changed
 
+- **Radio presets match MeshCore's current list.** Thailand is new, and the Australian and Portuguese
+  presets now suggest 2 bytes per hop.
 - **The repeater's admin, guest and read-only passwords must now differ.** If two of yours already
   match, the repeater keeps working and its Settings page asks you to change one.
 - **Guest and read-only password logins are forgotten when your repeater restarts.** That includes
