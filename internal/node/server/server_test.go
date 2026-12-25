@@ -199,7 +199,7 @@ func TestSetACLPrefix(t *testing.T) {
 	b, _ := hex.DecodeString(full)
 	key := [32]byte(b)
 	r := newTestServer(t, Settings{})
-	r.aclPut(Client{PubKey: key, Permissions: PermAdmin})
+	r.putClient(Client{PubKey: key, Permissions: PermAdmin})
 
 	if got, ok := r.aclMatchPrefix(key[:6]); !ok || got != key {
 		t.Errorf("prefix match = %x,%v, want %s,true", got, ok, full)
@@ -300,7 +300,7 @@ func TestSetPermByte(t *testing.T) {
 	b, _ := hex.DecodeString(full)
 	key := [32]byte(b)
 	r := newTestServer(t, Settings{}) // no store: the ACL cache is memory-only
-	r.aclPut(Client{PubKey: key, Permissions: PermAdmin})
+	r.putClient(Client{PubKey: key, Permissions: PermAdmin})
 	if err := r.SetACL(full, 0xC3); err != nil {
 		t.Fatalf("grant 0xC3: %v", err)
 	}

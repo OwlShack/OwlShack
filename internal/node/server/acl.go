@@ -24,15 +24,25 @@ const (
 
 // Client is one node that has logged in, the firmware's ClientInfo.
 type Client struct {
-	PubKey        [32]byte
-	Permissions   int    // firmware PERM_ACL_*, role in the low 2 bits
-	LastTimestamp uint32 // newest login or request timestamp seen (replay guard)
-	LastSeen      time.Time
+	PubKey      [32]byte
+	Permissions int  // firmware PERM_ACL_*, role in the low 2 bits
+	SharedLogin bool // the role came from a password others know too, so it lasts only until a restart
+
+	// Replay guards; a client's requests and its texts and logins can overtake each other, so each has its own.
+	LastTimestamp    uint32 // newest login or text
+	LastReqTimestamp uint32 // newest request, not saved
+	LastSeen         time.Time
 }
+
+// Saved reports a client the store keeps; guests and shared logins live in memory only.
+func (c Client) Saved() bool { return c.Role() != PermGuest && !c.SharedLogin }
+
+// maxClients is the firmware's MAX_CLIENTS; a stored list already longer is kept.
+const maxClients = 32
 
 func (c Client) Role() int { return c.Permissions & permRoleMask }
 
-// ACLStore keeps the ACL across restarts; Save and Delete are called on the packet path, so they must not block.
+// ACLStore keeps the ACL across restarts; Save and Delete are called on the packet path and under the ACL lock, so they must not block or call back.
 type ACLStore interface {
 	Load() ([]Client, error)
 	Save(c Client)
@@ -83,39 +93,101 @@ func (s *Server) Clients() []Client {
 	return out
 }
 
-func (s *Server) aclPut(c Client) {
-	s.acl.Lock()
-	s.acl.m[c.PubKey] = &c
-	s.acl.Unlock()
-	if s.opts.ACL != nil {
-		s.opts.ACL.Save(c)
-	}
-}
-
-func (s *Server) aclDelete(pub [32]byte) {
-	s.acl.Lock()
-	delete(s.acl.m, pub)
-	s.acl.Unlock()
-	if s.opts.ACL != nil {
-		s.opts.ACL.Delete(pub)
-	}
-}
-
-// touchClient mutates the cached entry in place; writing back a copy would revert a concurrent setperm.
-func (s *Server) touchClient(pub [32]byte, mutate func(*Client)) {
+// admit is ClientACL::putClient: it finds the client or makes room for a new one, then lets mutate change it; false when mutate refuses or the table has no room.
+func (s *Server) admit(pub [32]byte, shared bool, mutate func(*Client) bool) (Client, bool) {
 	s.acl.Lock()
 	cur := s.acl.m[pub]
-	if cur == nil {
+	next := Client{PubKey: pub}
+	var evicted *Client
+	if cur != nil {
+		next = *cur
+	} else if len(s.acl.m) >= maxClients {
+		if evicted = s.acl.evictable(shared); evicted == nil {
+			s.acl.Unlock()
+			s.log.Warn("client refused: the access list is full", "client", hex.EncodeToString(pub[:6]), "max", maxClients)
+			return Client{}, false
+		}
+	}
+	if !mutate(&next) {
 		s.acl.Unlock()
-		return // revoked between the lookup and here
+		return Client{}, false
 	}
-	mutate(cur)
-	cur.LastSeen = time.Now()
-	cp := *cur
+	next.LastSeen = time.Now()
+	if evicted != nil {
+		delete(s.acl.m, evicted.PubKey)
+		s.persist(*evicted, Client{PubKey: evicted.PubKey})
+	}
+	s.persist(s.acl.value(pub), next)
+	s.acl.m[pub] = &next
 	s.acl.Unlock()
-	if s.opts.ACL != nil {
-		s.opts.ACL.Save(cp)
+	if evicted != nil {
+		s.log.Info("client forgotten to make room", "client", hex.EncodeToString(evicted.PubKey[:6]))
+		s.dropRoute(evicted.PubKey)
 	}
+	return next, true
+}
+
+// evictable is the quietest client the firmware would give up for a new one: an unsaved one first, then for a login of its own one that is not an admin.
+func (a *aclCache) evictable(shared bool) *Client {
+	var unsaved, saved *Client
+	for _, c := range a.m {
+		switch {
+		case c.Role() == PermAdmin:
+		case !c.Saved():
+			if unsaved == nil || c.LastSeen.Before(unsaved.LastSeen) {
+				unsaved = c
+			}
+		case saved == nil || c.LastSeen.Before(saved.LastSeen):
+			saved = c
+		}
+	}
+	if unsaved != nil || shared {
+		return unsaved
+	}
+	return saved
+}
+
+func (a *aclCache) value(pub [32]byte) Client {
+	if c := a.m[pub]; c != nil {
+		return *c
+	}
+	return Client{PubKey: pub}
+}
+
+// persist writes a change through; called under the ACL lock, so the store sees changes in order.
+func (s *Server) persist(before, after Client) {
+	switch {
+	case s.opts.ACL == nil:
+	case after.Saved():
+		s.opts.ACL.Save(after)
+	case before.Saved():
+		s.opts.ACL.Delete(after.PubKey)
+	}
+}
+
+func (s *Server) forget(pub [32]byte) {
+	s.acl.Lock()
+	s.persist(s.acl.value(pub), Client{PubKey: pub})
+	delete(s.acl.m, pub)
+	s.acl.Unlock()
+	s.dropRoute(pub)
+}
+
+// touchClient mutates the cached entry in place; writing back a copy would revert a concurrent setperm. False when it was revoked meanwhile.
+func (s *Server) touchClient(pub [32]byte, mutate func(*Client)) (Client, bool) {
+	s.acl.Lock()
+	defer s.acl.Unlock()
+	cur := s.acl.m[pub]
+	if cur == nil {
+		return Client{}, false
+	}
+	before := *cur
+	if mutate != nil {
+		mutate(cur)
+	}
+	cur.LastSeen = time.Now()
+	s.persist(before, *cur)
+	return *cur, true
 }
 
 // findClient ties a packet to a logged-in client by prefix byte plus MAC; ECDH runs outside the lock because it is slow.
@@ -151,6 +223,7 @@ type ACLEntry struct {
 	Name       string `json:"name"`       // resolved from peers/companions; "" if unknown
 	Permission int    `json:"permission"` // 0=guest 1=read-only 2=read-write 3=admin
 	LastSeen   int64  `json:"lastSeen"`   // unix seconds
+	Saved      bool   `json:"saved"`      // false is forgotten at a restart
 }
 
 // ACLList returns the current clients, most-recently-seen first.
@@ -163,6 +236,7 @@ func (s *Server) ACLList() []ACLEntry {
 			Name:       s.resolveName(c.PubKey),
 			Permission: c.Permissions,
 			LastSeen:   c.LastSeen.Unix(),
+			Saved:      c.Saved(),
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].LastSeen > out[j].LastSeen })
@@ -188,17 +262,18 @@ func (s *Server) SetACL(pubHex string, perms int) error {
 		if !ok {
 			return fmt.Errorf("%w: client not found", errInvalidParams)
 		}
-		s.aclDelete(pub)
+		s.forget(pub)
 		return nil
 	}
 	if len(b) != 32 {
 		return fmt.Errorf("%w: full pubkey required to grant a role", errInvalidParams)
 	}
-	c, _ := s.Client([32]byte(b)) // keeps an existing client's replay timestamp
-	c.PubKey = [32]byte(b)
-	c.Permissions = perms & 0xFF
-	c.LastSeen = time.Now()
-	s.aclPut(c)
+	if _, ok := s.admit([32]byte(b), false, func(c *Client) bool {
+		c.Permissions, c.SharedLogin = perms&0xFF, false
+		return true
+	}); !ok {
+		return fmt.Errorf("%w: the access list is full of admins (%d)", errInvalidParams, maxClients)
+	}
 	return nil
 }
 

@@ -34,6 +34,7 @@ func (s *Server) HandlePath(pkt *meshcore.Packet) {
 	}
 	pkt.MarkDoNotRetransmit()
 	s.learnRoute(client.PubKey, pp.Path, pp.PathHashSize())
+	s.touchClient(client.PubKey, nil)
 	if s.opts.OnPath != nil {
 		s.opts.OnPath(client, pp.ExtraType, pp.Extra)
 	}
@@ -110,6 +111,12 @@ func (s *Server) learnRoute(clientPub [32]byte, path []byte, hashSize uint8) {
 	cp := append([]byte(nil), path...)
 	s.routes.Lock()
 	s.routes.m[clientPub] = clientRoute{path: cp, hashSize: hashSize}
+	s.routes.Unlock()
+}
+
+func (s *Server) dropRoute(clientPub [32]byte) {
+	s.routes.Lock()
+	delete(s.routes.m, clientPub)
 	s.routes.Unlock()
 }
 

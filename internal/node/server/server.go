@@ -33,8 +33,8 @@ type Options struct {
 
 	// RoomLogin reads [sync_since:4] ahead of the password and treats every anon request as a login.
 	RoomLogin bool
-	// Authorise maps a non-blank or unknown-client password to a permission byte; false answers nothing.
-	Authorise func(password string) (perms int, ok bool)
+	// Authorise says what a password is worth, a blank one only from a client we don't know; false answers nothing.
+	Authorise func(password string) (Grant, bool)
 	// LoginReply fills in the personality's reply for these permissions; FirmwareLevel and Permissions are already set.
 	LoginReply func(reply *meshcore.LoginReply)
 	// OnLogin runs before the reply is sent; reauth is a blank-password login, which leaves the client's state alone.

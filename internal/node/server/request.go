@@ -34,7 +34,7 @@ func (s *Server) HandleReq(pkt *meshcore.Packet) {
 	}
 	pkt.MarkDoNotRetransmit()
 	tag := binary.LittleEndian.Uint32(plain[:4])
-	if tag < client.LastTimestamp || tag == client.LastTimestamp && !s.opts.EqualReqTimestamp {
+	if tag < client.LastReqTimestamp || tag == client.LastReqTimestamp && !s.opts.EqualReqTimestamp {
 		return // a replay
 	}
 	if s.opts.OnRequest == nil {
@@ -44,7 +44,7 @@ func (s *Server) HandleReq(pkt *meshcore.Packet) {
 	if !ok {
 		return
 	}
-	s.touchClient(client.PubKey, func(c *Client) { c.LastTimestamp = tag })
+	s.touchClient(client.PubKey, func(c *Client) { c.LastReqTimestamp = tag })
 	if len(body) == 0 {
 		return
 	}

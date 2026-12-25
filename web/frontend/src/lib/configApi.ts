@@ -289,6 +289,7 @@ export interface RepeaterAclEntry {
   name: string;
   permission: number; // 0=guest 1=read-only 2=read-write 3=admin
   lastSeen: number; // unix seconds
+  saved: boolean; // false is forgotten at a restart
 }
 
 // --- write shapes (request bodies) ---

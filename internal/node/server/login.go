@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
-	"time"
 
 	meshcore "github.com/OwlShack/meshcore-go"
 )
@@ -72,14 +71,21 @@ func (s *Server) HandleAnonReq(pkt *meshcore.Packet) {
 	}
 }
 
+// Grant is what a password is worth.
+type Grant struct {
+	Permissions int
+	Shared      bool // others know this password too: the login is not saved, and never lowers a saved client's role
+}
+
 // login grants what the password is worth; a blank password reauths an existing client, keeping its role.
 func (s *Server) login(clientPub [32]byte, password string, ts uint32) (c Client, reauth, ok bool) {
-	client, known := s.Client(clientPub)
-	if password == "" && known {
-		return client, true, true
+	if password == "" {
+		if client, known := s.touchClient(clientPub, nil); known {
+			return client, true, true
+		}
 	}
 
-	perms, ok := s.opts.Authorise(password)
+	grant, ok := s.opts.Authorise(password)
 	if !ok {
 		// The firmware answers a bad password with silence, so the client can only time out.
 		// Log it, or the two silent rejections here are indistinguishable from a lost reply.
@@ -87,17 +93,19 @@ func (s *Server) login(clientPub [32]byte, password string, ts uint32) (c Client
 		return Client{}, false, false
 	}
 
-	// Replay guard: the timestamp must strictly advance (a new client starts at 0).
-	if ts <= client.LastTimestamp {
-		s.log.Debug("login rejected: replay guard",
-			"client", hex.EncodeToString(clientPub[:6]), "ts", ts, "lastTs", client.LastTimestamp)
-		return Client{}, false, false
-	}
-
-	client.PubKey = clientPub
-	client.Permissions = client.Permissions&^permRoleMask | perms // firmware keeps the upper (alert) bits
-	client.LastTimestamp = ts
-	client.LastSeen = time.Now()
-	s.aclPut(client)
-	return client, false, true
+	c, ok = s.admit(clientPub, grant.Shared, func(c *Client) bool {
+		// Replay guard: the timestamp must strictly advance (a new client starts at 0).
+		if ts <= c.LastTimestamp {
+			s.log.Debug("login rejected: replay guard",
+				"client", hex.EncodeToString(clientPub[:6]), "ts", ts, "lastTs", c.LastTimestamp)
+			return false
+		}
+		c.LastTimestamp = ts
+		if !grant.Shared || !c.Saved() {
+			c.Permissions = c.Permissions&^permRoleMask | grant.Permissions // firmware keeps the upper (alert) bits
+			c.SharedLogin = grant.Shared
+		}
+		return true
+	})
+	return c, false, ok
 }

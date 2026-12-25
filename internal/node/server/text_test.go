@@ -13,7 +13,7 @@ func TestHandleCLI_AnswersTheFirmwaresTextTypes(t *testing.T) {
 	admin := meshcore.NewLocalIdentityFromSeed([32]byte{2})
 	r := newTestServer(t, Settings{})
 	radio := r.onAir(t, self)
-	r.aclPut(Client{PubKey: admin.PublicKey(), Permissions: PermAdmin})
+	r.putClient(Client{PubKey: admin.PublicKey(), Permissions: PermAdmin})
 	secret, err := admin.SharedSecret(self.Identity)
 	if err != nil {
 		t.Fatal(err)

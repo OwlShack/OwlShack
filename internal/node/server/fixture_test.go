@@ -38,16 +38,16 @@ func newTestServer(t *testing.T, set Settings, tweak ...func(*Options)) *testSer
 			return s
 		},
 		Reconfigure: r.reconfigure,
-		Authorise: func(password string) (int, bool) {
+		Authorise: func(password string) (Grant, bool) {
 			switch password {
 			case r.set.AdminPassword:
-				return PermAdmin, true
+				return Grant{Permissions: PermAdmin}, true
 			case r.set.GuestPassword:
-				return PermGuest, true
+				return Grant{Permissions: PermGuest, Shared: true}, true
 			case r.set.ReadOnlyPassword:
-				return PermReadOnly, true
+				return Grant{Permissions: PermReadOnly, Shared: true}, true
 			}
-			return 0, false
+			return Grant{}, false
 		},
 	}
 	for _, f := range tweak {
@@ -73,6 +73,11 @@ func (r *testServer) reconfigure(m func(*Settings)) error {
 	}
 	r.set = c
 	return nil
+}
+
+// putClient seeds the ACL with a client as it stands.
+func (r *testServer) putClient(c Client) {
+	r.admit(c.PubKey, false, func(cur *Client) bool { *cur = c; return true })
 }
 
 // onAir puts the server on a node whose radio records what it sends.

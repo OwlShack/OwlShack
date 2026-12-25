@@ -655,7 +655,7 @@ function AccessTab({
       </TabToolbar>
       <div className="panel divide-y divide-border">
         {acl.length === 0 ? (
-          <Empty text={running ? "no admin clients yet" : "node not running"} />
+          <Empty text={running ? "no clients yet" : "node not running"} />
         ) : (
           acl.map((c) => (
             <div key={c.pubkey} className="px-4 py-3 flex items-center gap-3">
@@ -674,6 +674,11 @@ function AccessTab({
                     <Shield className="size-2.5" />
                     {roleLabel(c.permission)}
                   </span>
+                  {c.saved ? null : (
+                    <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
+                      until restart
+                    </span>
+                  )}
                 </div>
                 <code className="font-mono text-[10px] text-muted-foreground/70 block truncate">
                   {c.pubkey.slice(0, 16)}…
@@ -722,8 +727,9 @@ function AccessTab({
         )}
       </div>
       <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground/60">
-        clients are added when they log in with the admin or guest password, or
-        granted here; a granted peer logs in without a password at its role.
+        clients are added when they log in, or granted here; a granted peer logs
+        in without a password at its role. guest and read-only password logins
+        last until a restart.
       </p>
 
       <AddAccessDialog

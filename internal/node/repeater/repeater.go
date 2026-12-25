@@ -208,17 +208,17 @@ func (r *Repeater) cfgSnapshot() config.RepeaterConfig {
 }
 
 // authorise is simple_repeater's handleLoginReq: a blank guest password admits a blank login.
-func (r *Repeater) authorise(password string) (int, bool) {
+func (r *Repeater) authorise(password string) (server.Grant, bool) {
 	cfg := r.cfgSnapshot()
 	switch {
 	case password == cfg.AdminPassword:
-		return server.PermAdmin, true
+		return server.Grant{Permissions: server.PermAdmin}, true
 	case cfg.ReadOnlyPassword != "" && password == cfg.ReadOnlyPassword:
-		return server.PermReadOnly, true
+		return server.Grant{Permissions: server.PermReadOnly, Shared: true}, true
 	case password == cfg.GuestPassword:
-		return server.PermGuest, true
+		return server.Grant{Permissions: server.PermGuest, Shared: true}, true
 	}
-	return 0, false
+	return server.Grant{}, false
 }
 
 // ApplyRegions updates regions in place so a region-only edit doesn't restart the node and wipe neighbours, routes and counters.

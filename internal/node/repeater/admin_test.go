@@ -473,15 +473,15 @@ func TestTelemetryReportsZeroVoltsWhenTheHostHasNoBattery(t *testing.T) {
 func TestAuthorise(t *testing.T) {
 	r := testRepeater(config.RepeaterConfig{AdminPassword: "adm", GuestPassword: "gst", ReadOnlyPassword: "look"})
 	for password, want := range map[string]int{"adm": server.PermAdmin, "gst": server.PermGuest, "look": server.PermReadOnly} {
-		if perms, ok := r.authorise(password); !ok || perms != want {
-			t.Errorf("%q: %d %v, want %d", password, perms, ok, want)
+		if g, ok := r.authorise(password); !ok || g != (server.Grant{Permissions: want, Shared: want != server.PermAdmin}) {
+			t.Errorf("%q: %+v %v, want %d", password, g, ok, want)
 		}
 	}
 	if _, ok := r.authorise(""); ok {
 		t.Error("a blank login got in with every password set")
 	}
 	blank := testRepeater(config.RepeaterConfig{AdminPassword: "adm"})
-	if perms, ok := blank.authorise(""); !ok || perms != server.PermGuest {
-		t.Errorf("blank login with a blank guest password: %d %v, want a guest", perms, ok)
+	if g, ok := blank.authorise(""); !ok || g.Permissions != server.PermGuest {
+		t.Errorf("blank login with a blank guest password: %+v %v, want a guest", g, ok)
 	}
 }
