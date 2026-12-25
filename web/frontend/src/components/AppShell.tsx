@@ -10,6 +10,7 @@ import {
   Menu,
   MessagesSquare,
   Moon,
+  Presentation,
   Radar,
   Radio,
   Rss,
@@ -122,6 +123,12 @@ const COMMS_EXTRA: NavItem[] = [
     label: "Repeater",
     icon: Radio,
     match: (p) => p === "/repeater",
+  },
+  {
+    to: "/rooms",
+    label: "Rooms",
+    icon: Presentation,
+    match: (p) => p === "/rooms" || p.startsWith("/rooms/"),
   },
   {
     to: "/mqtt",
@@ -478,6 +485,7 @@ function routeLabel(pathname: string, companions: ConfigCompanion[]): string {
   if (seg[0] === "companions" && seg[1] && seg[2])
     return `companions / ${who} / ${seg[2]}`;
   if (seg[0] === "companions" && seg[1]) return `companions / ${who}`;
+  if (seg[0] === "rooms") return "rooms";
   if (seg[0] === "monitoring" && seg[1]) return `monitoring / ${truncateMid(seg[1], 8, 4)}`;
   return seg.join(" / ");
 }
@@ -491,6 +499,7 @@ function routeLabelShort(pathname: string, companions: ConfigCompanion[]): strin
   if (seg[0] === "companions" && seg[1] && seg[2] === "rooms") return "room";
   if (seg[0] === "companions" && seg[1] && seg[2]) return seg[2];
   if (seg[0] === "companions" && seg[1]) return companionLabel(seg[1], companions);
+  if (seg[0] === "rooms") return "rooms";
   if (seg[0] === "monitoring" && seg[1]) return "monitoring";
   return seg[seg.length - 1] ?? "overview";
 }

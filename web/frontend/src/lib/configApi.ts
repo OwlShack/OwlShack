@@ -491,7 +491,7 @@ export async function request(
 }
 
 // Write handlers that create a resource return { id } of the new/affected row.
-async function requestJSON<T>(url: string, method: string, body?: unknown): Promise<T> {
+export async function requestJSON<T>(url: string, method: string, body?: unknown): Promise<T> {
   const res = await request(url, method, body);
   return (await res.json()) as T;
 }
