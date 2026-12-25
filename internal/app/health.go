@@ -2,6 +2,9 @@ package app
 
 import (
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -140,8 +143,11 @@ func (b *backend) health(now time.Time, act *radioActivity, brokers []api.MqttBr
 		startErr = *p
 	}
 	info.Problems = append(info.Problems, radioProblems(info.Radio, startErr)...)
-	if len(b.companions) == 0 && b.repeater == nil {
+	if len(b.companions) == 0 && b.repeater == nil && len(b.rooms.running) == 0 {
 		info.Problems = append(info.Problems, "no companion or repeater node is running")
+	}
+	for _, id := range slices.Sorted(maps.Keys(b.rooms.problems)) {
+		info.Problems = append(info.Problems, fmt.Sprintf("the room %s did not start: %s", b.rooms.problems[id].name, b.rooms.problems[id].why))
 	}
 
 	return info

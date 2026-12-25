@@ -141,6 +141,27 @@ type Backend interface {
 	SetRepeaterRegionFlood(ctx context.Context, name string, denyFlood bool) error
 	RemoveRepeaterRegion(ctx context.Context, name string) error
 	DeleteRepeater(ctx context.Context) error
+
+	// Room config; an unknown id is a 404 StatusError.
+	// RoomConfigs is every configured room, with the defaults filled in but for a path hash size that inherits.
+	RoomConfigs(ctx context.Context) ([]store.Room, error)
+	CreateRoom(ctx context.Context, in RoomCreateInput) (int64, error)
+	UpdateRoom(ctx context.Context, id int64, in RoomInput) error
+	SetRoomRegions(ctx context.Context, id int64, in RoomRegionsInput) error
+	DeleteRoom(ctx context.Context, id int64) error
+
+	// Rooms reports every configured room, a running one with its live counters.
+	Rooms(ctx context.Context) ([]RoomStatus, error)
+	// RoomPosts pages newest first through the posts with an id below before.
+	RoomPosts(ctx context.Context, id, before int64, limit int) ([]RoomPost, error)
+	// PostToRoom posts as the room itself, which must be running.
+	PostToRoom(ctx context.Context, id int64, text string) (RoomPost, error)
+	DeleteRoomPost(ctx context.Context, id, postID int64) error
+	RoomMembers(ctx context.Context, id int64) ([]RoomMember, error)
+	SetRoomMember(ctx context.Context, id int64, pubkey string, permission int) error
+	RemoveRoomMember(ctx context.Context, id int64, pubkey string) error
+	AdvertiseRoom(ctx context.Context, id int64, flood bool) error
+	ClearRoomStats(ctx context.Context, id int64) error
 }
 
 // ValidationError is a backend refusing the request itself, which a handler answers 422 with its reason; any other error is the server's.

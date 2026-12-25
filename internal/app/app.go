@@ -199,6 +199,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 		mux        *node.RadioMux
 		companions []*companion.Companion
 		rep        *repeater.Repeater
+		rooms      hostedRooms
 		feed       *mqttFeed
 		disc       *discover.Service
 	)
@@ -211,6 +212,8 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 			send = rep.Node()
 		case len(companions) > 0:
 			send = companions[0].Node()
+		case rooms.any() != nil:
+			send = rooms.any().Node()
 		default:
 			return nil
 		}
@@ -240,6 +243,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 			return fmt.Errorf("%w: %w", errRepeaterStart, err)
 		}
 		ms, mux, companions, rep = newMs, newMux, newComps, newRep
+		rooms = reloadRooms(ctx, nil, c, hostedRooms{}, roomDeps{mux: mux, db: db, hub: srv.Hub(), stats: ms.Stats, reload: reload})
 		feed = reloadMqtt(ctx, c, companions, rep, mux, ms, nil)
 		mqttObs.Store(feed.observer())
 		compReg.set(companions)
@@ -253,7 +257,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 	installBackend := func() {
 		liveRadio.Store(ms)
 		srv.SetBackend(&backend{
-			companions: companions, repeater: rep, db: db, stats: statsOf(ms), mux: mux,
+			companions: companions, repeater: rep, rooms: rooms, db: db, stats: statsOf(ms), mux: mux,
 			reload: reload, resetModem: resetModem, discover: disc, sensors: sensorHub, telemetry: telemetry,
 			feedPreview: feedPreview, regionScan: regionScan, mqtt: feed.observer(), apps: apps,
 		})
@@ -266,12 +270,13 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 		feed.stop()
 		stopCompanions(companions)
 		stopRepeater(rep)
+		rooms.stop()
 		if ms != nil {
 			liveRadio.Store(nil)
 			radioSeen.keepReply(ms.Stats)
 			closeRadio(mux, ms)
 		}
-		ms, mux, companions, rep, disc, feed = nil, nil, nil, nil, nil, nil
+		ms, mux, companions, rep, rooms, disc, feed = nil, nil, nil, nil, hostedRooms{}, nil, nil
 	}
 
 	// retryTimer is nil whenever no retry is pending, and a nil channel blocks forever in a select —
@@ -357,6 +362,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 					closeRadio(mux, ms)
 					return fmt.Errorf("repeater restart after reload: %w", err)
 				}
+				rooms = reloadRooms(ctx, cfg, newCfg, rooms, roomDeps{mux: mux, db: db, hub: srv.Hub(), stats: ms.Stats, reload: reload})
 				feed = reloadMqtt(ctx, newCfg, companions, rep, mux, ms, feed)
 				mqttObs.Store(feed.observer())
 				apps.sync(newCfg, companions, ms, mux)

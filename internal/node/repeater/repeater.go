@@ -89,7 +89,7 @@ func NewRepeater(cfg config.RepeaterConfig, mux *node.RadioMux, st *store.Store,
 		return nil, fmt.Errorf("repeater identity: %w", err)
 	}
 
-	radio := mux.NewRadio()
+	radio := mux.NewRadio(node.WithSiblingPackets())
 	log := slog.Default().With("component", "repeater", "name", name)
 	r := newRepeater(cfg, log, radio, st, hub, hooks)
 

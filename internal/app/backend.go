@@ -34,6 +34,7 @@ const repeaterReqTimeout = 10 * time.Second
 type backend struct {
 	companions []*companion.Companion
 	repeater   *repeater.Repeater // the single running repeater node, or nil
+	rooms      hostedRooms
 	db         *store.Store
 	stats      modem.StatsProvider
 	mux        *node.RadioMux
