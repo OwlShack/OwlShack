@@ -135,6 +135,9 @@ type Config struct {
 	// At most one: two repeaters sharing one radio would just relay each other. nil == no repeater.
 	Repeater *RepeaterConfig `json:"repeater,omitempty" yaml:"repeater,omitempty" toml:"repeater,omitempty"`
 
+	// Rooms are the room servers we run.
+	Rooms []RoomConfig `json:"rooms,omitempty" yaml:"rooms,omitempty" toml:"room,omitempty"`
+
 	// Legacy pre-relational aliases; migrateLegacyFormat folds and clears them (legacy.go).
 	NodeType  *string          `json:"nodeType,omitempty" yaml:"nodeType,omitempty" toml:"nodeType,omitempty"`
 	Bots      []BotConfig      `json:"bots,omitempty" yaml:"bots,omitempty" toml:"bot,omitempty"`
@@ -357,22 +360,10 @@ func (c *Config) ApplyDefaults() {
 		}
 	}
 	if r := c.Repeater; r != nil {
-		for i := range r.Regions {
-			if r.Regions[i].Parent == "" && r.Regions[i].Name != WildcardRegion {
-				r.Regions[i].Parent = WildcardRegion // saved before parents were kept
-			}
-		}
-		// A home or parent named with or without the "#" is the stored region, as the firmware finds it.
-		for _, rg := range r.Regions {
-			if r.HomeRegion != "" && SameRegionName(rg.Name, r.HomeRegion) {
-				r.HomeRegion = rg.Name
-			}
-			for i := range r.Regions {
-				if r.Regions[i].Parent != WildcardRegion && r.Regions[i].Parent != "" && SameRegionName(rg.Name, r.Regions[i].Parent) {
-					r.Regions[i].Parent = rg.Name
-				}
-			}
-		}
+		normaliseRegions(r.Regions, &r.HomeRegion)
+	}
+	for i := range c.Rooms {
+		c.Rooms[i].applyDefaults()
 	}
 }
 

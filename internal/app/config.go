@@ -80,6 +80,11 @@ func mintMissingKeys(ctx context.Context, db *store.Store, cfg *config.Config) e
 	if cfg.Repeater != nil && cfg.Repeater.PrivateKey == "" {
 		missing++
 	}
+	for _, r := range cfg.Rooms {
+		if r.PrivateKey == "" {
+			missing++
+		}
+	}
 	if missing == 0 {
 		return nil
 	}

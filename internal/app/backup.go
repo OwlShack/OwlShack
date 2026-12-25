@@ -25,6 +25,7 @@ func pruneFrom(in api.BackupOptions) store.PruneOptions {
 		Triggers:     in.Triggers,
 		Mqtt:         in.Mqtt,
 		Repeater:     in.Repeater,
+		Rooms:        in.Rooms,
 		Peers:        in.Peers,
 		MessageDays:  in.MessageDays,
 		PacketDays:   in.PacketDays,
@@ -113,7 +114,9 @@ func (b *backend) EstimateBackup(ctx context.Context, opts api.BackupOptions) (*
 	return &api.BackupEstimate{
 		Companions: c.Companions,
 		Contacts:   c.Contacts,
+		Rooms:      c.Rooms,
 		Messages:   c.Messages,
+		RoomPosts:  c.RoomPosts,
 		Packets:    c.Packets,
 		Peers:      c.Peers,
 		Metrics:    c.Metrics,
