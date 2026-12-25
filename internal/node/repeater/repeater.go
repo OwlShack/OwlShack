@@ -183,7 +183,7 @@ func (r *Repeater) settings() server.Settings {
 func sharedSettings(c *config.RepeaterConfig) server.Settings {
 	return server.Settings{
 		Name: c.Name, Latitude: c.Latitude, Longitude: c.Longitude, OwnerInfo: c.OwnerInfo,
-		AdminPassword: c.AdminPassword, GuestPassword: c.GuestPassword,
+		AdminPassword: c.AdminPassword, GuestPassword: c.GuestPassword, ReadOnlyPassword: c.ReadOnlyPassword,
 		AdvertInterval: c.AdvertInterval, FloodAdvertInterval: c.FloodAdvertInterval,
 		PathHashSize: c.PathHashSize, MultiAcks: c.MultiAcks,
 		Regions: c.Regions, HomeRegion: c.HomeRegion, FloodScope: c.FloodScope,
@@ -194,7 +194,7 @@ func mutateSettings(c *config.RepeaterConfig, mutate func(*server.Settings)) {
 	s := sharedSettings(c)
 	mutate(&s)
 	c.Name, c.Latitude, c.Longitude, c.OwnerInfo = s.Name, s.Latitude, s.Longitude, s.OwnerInfo
-	c.AdminPassword, c.GuestPassword = s.AdminPassword, s.GuestPassword
+	c.AdminPassword, c.GuestPassword, c.ReadOnlyPassword = s.AdminPassword, s.GuestPassword, s.ReadOnlyPassword
 	c.AdvertInterval, c.FloodAdvertInterval = s.AdvertInterval, s.FloodAdvertInterval
 	c.PathHashSize, c.MultiAcks = s.PathHashSize, s.MultiAcks
 	c.Regions, c.HomeRegion, c.FloodScope = s.Regions, s.HomeRegion, s.FloodScope
@@ -210,10 +210,12 @@ func (r *Repeater) cfgSnapshot() config.RepeaterConfig {
 // authorise is simple_repeater's handleLoginReq: a blank guest password admits a blank login.
 func (r *Repeater) authorise(password string) (int, bool) {
 	cfg := r.cfgSnapshot()
-	switch password {
-	case cfg.AdminPassword:
+	switch {
+	case password == cfg.AdminPassword:
 		return server.PermAdmin, true
-	case cfg.GuestPassword:
+	case cfg.ReadOnlyPassword != "" && password == cfg.ReadOnlyPassword:
+		return server.PermReadOnly, true
+	case password == cfg.GuestPassword:
 		return server.PermGuest, true
 	}
 	return 0, false

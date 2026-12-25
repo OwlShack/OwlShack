@@ -36,6 +36,8 @@ type repeaterDTO struct {
 	FloodScope          string              `json:"floodScope"`
 	AdminPasswordSet    bool                `json:"adminPasswordSet"`
 	GuestPasswordSet    bool                `json:"guestPasswordSet"`
+	ReadOnlyPasswordSet bool                `json:"readOnlyPasswordSet"`
+	PasswordsMatch      bool                `json:"passwordsMatch"` // two of them are the same, from before saves refused it
 	OwnerInfo           string              `json:"ownerInfo"`
 	Regions             []repeaterRegionDTO `json:"regions"`
 	HomeRegion          string              `json:"homeRegion"` // "*" when none is set, as the firmware reports it
@@ -95,6 +97,8 @@ func (s *Server) handleGetRepeater(w http.ResponseWriter, r *http.Request) {
 		FloodScope:          rep.FloodScope,
 		AdminPasswordSet:    rep.AdminPassword != "",
 		GuestPasswordSet:    rep.GuestPassword != "",
+		ReadOnlyPasswordSet: rep.ReadOnlyPassword != "",
+		PasswordsMatch:      rep.PasswordsMatch(),
 		OwnerInfo:           rep.OwnerInfo,
 		Regions:             regions,
 		HomeRegion:          cmp.Or(rep.HomeRegion, "*"),

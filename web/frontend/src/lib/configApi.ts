@@ -227,6 +227,8 @@ export interface ConfigRepeater {
   floodScope: FloodScope;
   adminPasswordSet: boolean;
   guestPasswordSet: boolean;
+  readOnlyPasswordSet: boolean;
+  passwordsMatch: boolean; // two are the same, from before saves refused it
   ownerInfo: string;
   regions: RepeaterRegion[];
   homeRegion: string; // "*" when none is set
@@ -399,6 +401,7 @@ export interface RepeaterAdminInput {
   ownerInfo: string;
   adminPassword?: string; // omit = keep, "" = clear
   guestPassword?: string;
+  readOnlyPassword?: string;
 }
 
 // An unsaved rss or cap bot to try against its live feed; itemId picks the item a render uses.

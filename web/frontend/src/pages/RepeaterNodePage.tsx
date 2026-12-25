@@ -772,6 +772,7 @@ function SettingsTab({ rep, reload, peers }: { rep: ConfigRepeater; reload: () =
   const [ownerInfo, setOwnerInfo] = useState("");
   const [adminPw, setAdminPw] = useState({ value: "", dirty: false });
   const [guestPw, setGuestPw] = useState({ value: "", dirty: false });
+  const [readOnlyPw, setReadOnlyPw] = useState({ value: "", dirty: false });
 
   useEffect(() => {
     setStored(rep.regions ?? []);
@@ -798,6 +799,7 @@ function SettingsTab({ rep, reload, peers }: { rep: ConfigRepeater; reload: () =
     setPrivateKey("");
     setAdminPw({ value: "", dirty: false });
     setGuestPw({ value: "", dirty: false });
+    setReadOnlyPw({ value: "", dirty: false });
   }, [rep]);
 
   const num = (s: string): number | null => {
@@ -876,6 +878,7 @@ function SettingsTab({ rep, reload, peers }: { rep: ConfigRepeater; reload: () =
           ownerInfo,
           ...(adminPw.dirty ? { adminPassword: adminPw.value } : {}),
           ...(guestPw.dirty ? { guestPassword: guestPw.value } : {}),
+          ...(readOnlyPw.dirty ? { readOnlyPassword: readOnlyPw.value } : {}),
         }),
       "Owner & access saved",
     );
@@ -1209,6 +1212,21 @@ function SettingsTab({ rep, reload, peers }: { rep: ConfigRepeater; reload: () =
             state={guestPw}
             onState={setGuestPw}
           />
+          <PasswordField
+            label="Read-only password"
+            isSet={rep.readOnlyPasswordSet}
+            state={readOnlyPw}
+            onState={setReadOnlyPw}
+          />
+          {rep.passwordsMatch ? (
+            <div className="sm:col-span-2 flex items-start gap-2 border border-warning/40 bg-warning/5 px-3 py-2 font-mono text-[11px] text-warning">
+              <AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
+              <span>
+                Two of these passwords are the same, so a login with it gets the
+                stronger role. Change one of them.
+              </span>
+            </div>
+          ) : null}
           <div className="sm:col-span-2">
             <SectionSave busy={saving === "admin"} disabled={saving !== null} onClick={saveAdmin} />
           </div>

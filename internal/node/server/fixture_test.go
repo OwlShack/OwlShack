@@ -44,6 +44,8 @@ func newTestServer(t *testing.T, set Settings, tweak ...func(*Options)) *testSer
 				return PermAdmin, true
 			case r.set.GuestPassword:
 				return PermGuest, true
+			case r.set.ReadOnlyPassword:
+				return PermReadOnly, true
 			}
 			return 0, false
 		},
@@ -63,7 +65,7 @@ func (r *testServer) reconfigure(m func(*Settings)) error {
 	m(&c)
 	full := config.DefaultConfig()
 	full.Repeater = &config.RepeaterConfig{
-		Name: cmp.Or(c.Name, "rp"), AdminPassword: cmp.Or(c.AdminPassword, "pw"), GuestPassword: c.GuestPassword,
+		Name: cmp.Or(c.Name, "rp"), AdminPassword: cmp.Or(c.AdminPassword, "pw"), GuestPassword: c.GuestPassword, ReadOnlyPassword: c.ReadOnlyPassword,
 		Regions: c.Regions, HomeRegion: c.HomeRegion, FloodScope: c.FloodScope,
 	}
 	if err := full.Validate(); err != nil {

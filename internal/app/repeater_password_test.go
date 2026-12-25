@@ -317,3 +317,65 @@ func TestHashStarIsNotTheWildcard(t *testing.T) {
 		t.Errorf(`"*" changed: regions=%+v home=%q`, rep.Regions, rep.HomeRegion)
 	}
 }
+
+// A login's password decides its role, so a changed one must differ from the others; what is already stored never blocks another save.
+func TestUpdateRepeaterAdmin_PasswordsMustDiffer(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name                   string
+		admin, guest, readOnly string // stored
+		in                     api.RepeaterAdminInput
+		wantErr                string
+		want                   [3]string
+	}{
+		{"admin takes the guest's", "a", "g", "r", api.RepeaterAdminInput{AdminPassword: new("g")}, "must differ from the guest password", [3]string{"a", "g", "r"}},
+		{"guest takes the admin's", "a", "g", "r", api.RepeaterAdminInput{GuestPassword: new("a")}, "must differ from the admin password", [3]string{"a", "g", "r"}},
+		{"read-only takes the guest's", "a", "g", "r", api.RepeaterAdminInput{ReadOnlyPassword: new("g")}, "must differ from the guest password", [3]string{"a", "g", "r"}},
+		{"too long to log in with", "a", "g", "r", api.RepeaterAdminInput{ReadOnlyPassword: new("0123456789abcdef")}, "at most 15", [3]string{"a", "g", "r"}},
+		{"swapped in one save", "a", "g", "r", api.RepeaterAdminInput{AdminPassword: new("g"), GuestPassword: new("a")}, "", [3]string{"g", "a", "r"}},
+		{"both cleared", "a", "g", "r", api.RepeaterAdminInput{GuestPassword: new(""), ReadOnlyPassword: new("")}, "", [3]string{"a", "", ""}},
+		{"old pair, owner info only", "x", "x", "", api.RepeaterAdminInput{OwnerInfo: "me"}, "", [3]string{"x", "x", ""}},
+		{"old pair, unrelated password", "x", "x", "", api.RepeaterAdminInput{ReadOnlyPassword: new("r")}, "", [3]string{"x", "x", "r"}},
+		{"old pair fixed", "x", "x", "", api.RepeaterAdminInput{GuestPassword: new("g")}, "", [3]string{"x", "g", ""}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newHealthBackend(t)
+			ctx := t.Context()
+			cfg := config.DefaultConfig()
+			if err := saveConfig(ctx, b.db, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.CreateRepeater(ctx, api.RepeaterCreateInput{Name: "rp", AdminPassword: "first"}); err != nil {
+				t.Fatal(err)
+			}
+			rep, err := b.db.Repeater.Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep.AdminPassword, rep.GuestPassword, rep.ReadOnlyPassword = c.admin, c.guest, c.readOnly
+			if err := b.db.Repeater.Set(ctx, rep); err != nil {
+				t.Fatal(err)
+			}
+
+			err = b.UpdateRepeaterAdmin(ctx, c.in)
+			if (err == nil) != (c.wantErr == "") || err != nil && !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("got %v, want %q", err, c.wantErr)
+			}
+			if rep, err = b.db.Repeater.Get(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := [3]string{rep.AdminPassword, rep.GuestPassword, rep.ReadOnlyPassword}; got != c.want {
+				t.Errorf("stored %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestCreateRepeater_RejectsAPasswordNoLoginCanCarry(t *testing.T) {
+	t.Parallel()
+	err := (&backend{}).CreateRepeater(t.Context(), api.RepeaterCreateInput{Name: "rp", AdminPassword: "0123456789abcdef"})
+	if err == nil || !strings.Contains(err.Error(), "at most 15") {
+		t.Errorf("got %v, want a refusal", err)
+	}
+}

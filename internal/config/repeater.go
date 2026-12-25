@@ -47,7 +47,9 @@ type RepeaterConfig struct {
 	// A blank admin password is allowed — some repeaters have none.
 	AdminPassword string `json:"adminPassword,omitempty" yaml:"adminPassword,omitempty" toml:"adminPassword,omitempty"`
 	GuestPassword string `json:"guestPassword,omitempty" yaml:"guestPassword,omitempty" toml:"guestPassword,omitempty"`
-	OwnerInfo     string `json:"ownerInfo,omitempty" yaml:"ownerInfo,omitempty" toml:"ownerInfo,omitempty"`
+	// ReadOnlyPassword is the firmware's ro.password; blank turns read-only logins off.
+	ReadOnlyPassword string `json:"readOnlyPassword,omitempty" yaml:"readOnlyPassword,omitempty" toml:"readOnlyPassword,omitempty"`
+	OwnerInfo        string `json:"ownerInfo,omitempty" yaml:"ownerInfo,omitempty" toml:"ownerInfo,omitempty"`
 
 	// Transport-flood scopes the repeater relays; the key is SHA256(name)[:16] (firmware getAutoKeyFor), not a hashtag.
 	Regions []RepeaterRegion `json:"regions,omitempty" yaml:"regions,omitempty" toml:"region,omitempty"`

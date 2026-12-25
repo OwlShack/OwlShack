@@ -44,6 +44,9 @@ func (s *Server) RunCLI(command string) string {
 
 // dispatchCLI returns the reply text; config-mutating commands validate inline and reply optimistically before the change runs.
 func (s *Server) dispatchCLI(cmd string) string {
+	if cmd == "set guest.password " { // the trailing space is the empty value that clears it
+		return s.apply(func(c *Settings) { c.GuestPassword = "" }, "OK")
+	}
 	cmd = strings.TrimSpace(cmd)
 	if s.opts.CLI != nil {
 		if reply, ok := s.opts.CLI(cmd); ok {
@@ -156,6 +159,8 @@ func (s *Server) cliGet(key string) string {
 		return fmt.Sprintf("> %d", *set.PathHashSize-1)
 	case "guest.password":
 		return "> " + set.GuestPassword
+	case "ro.password":
+		return "> " + set.ReadOnlyPassword
 	case "multi.acks":
 		return fmt.Sprintf("> %d", *set.MultiAcks)
 	case "public.key":
@@ -233,7 +238,7 @@ func (s *Server) advertAfterReply(flood bool) {
 
 func (s *Server) cliSet(kv string) string {
 	key, val, ok := strings.Cut(kv, " ")
-	if !ok {
+	if !ok && key != "ro.password" { // bare, it clears
 		return "unknown config: " + kv
 	}
 	mutate, reply := s.setMutation(key, val)
@@ -287,8 +292,17 @@ func (s *Server) setMutation(key, val string) (func(*Settings), string) {
 		info := truncate(strings.ReplaceAll(val, "|", "\n"), maxOwnerInfoLen) // firmware stores | as newline
 		return func(c *Settings) { c.OwnerInfo = info }, "OK"
 	case "guest.password":
-		pass := truncate(val, maxPasswordLen)
+		pass, set := truncate(val, maxPasswordLen), s.Settings()
+		if pass != "" && (pass == set.AdminPassword || pass == set.ReadOnlyPassword) {
+			return nil, "Error, must differ from admin and ro passwords"
+		}
 		return func(c *Settings) { c.GuestPassword = pass }, "OK"
+	case "ro.password":
+		pass, set := truncate(val, maxPasswordLen), s.Settings()
+		if pass != "" && (pass == set.AdminPassword || pass == set.GuestPassword) {
+			return nil, "Error, must differ from admin and guest passwords"
+		}
+		return func(c *Settings) { c.ReadOnlyPassword = pass }, "OK"
 	case "multi.acks":
 		n := int(uint8(Atoi(val))) // firmware: uint8_t, no range check on set
 		return func(c *Settings) { c.MultiAcks = &n }, "OK"
@@ -306,6 +320,9 @@ func (s *Server) cliPassword(pass string) string {
 	pass = truncate(pass, maxPasswordLen)
 	if strings.TrimSpace(pass) == "" {
 		return "Error, password cannot be blank"
+	}
+	if set := s.Settings(); pass == set.GuestPassword || pass == set.ReadOnlyPassword {
+		return "Error, must differ from guest and ro passwords"
 	}
 	return s.apply(func(c *Settings) { c.AdminPassword = pass }, "password now: "+pass)
 }

@@ -46,10 +46,17 @@ type Repeater struct {
 	HomeRegion          string
 	AdminPassword       string
 	GuestPassword       string
+	ReadOnlyPassword    string
 	OwnerInfo           string
 	Regions             []RepeaterRegion
 	RelayPeers          []RepeaterRelayPeer
 	DedupeHold          *float64
+}
+
+// PasswordsMatch reports two set passwords that are the same, which gives the stronger role to whoever knows the weaker one's; saves refuse it now, but older ones didn't.
+func (r *Repeater) PasswordsMatch() bool {
+	a, g, ro := r.AdminPassword, r.GuestPassword, r.ReadOnlyPassword
+	return a != "" && (a == g || a == ro) || g != "" && g == ro
 }
 
 type RepeaterRepo struct{ db *sql.DB }
@@ -62,11 +69,11 @@ func (r *RepeaterRepo) Get(ctx context.Context) (*Repeater, error) {
 		SELECT name, private_key, pubkey, latitude, longitude, advert_interval,
 		       flood_advert_interval, disable_fwd, flood_max, flood_max_unscoped, flood_max_advert,
 		       loop_detect, path_hash_size, tx_delay_factor, direct_tx_delay_factor, rx_delay_base, multi_acks,
-		       flood_scope, home_region, admin_password, guest_password, owner_info, regions, relay_peers, dedupe_hold
+		       flood_scope, home_region, admin_password, guest_password, read_only_password, owner_info, regions, relay_peers, dedupe_hold
 		FROM repeater WHERE id = 1`).Scan(
 		&rep.Name, &rep.PrivateKey, &rep.PubKey, &rep.Latitude, &rep.Longitude, &rep.AdvertInterval,
 		&rep.FloodAdvertInterval, &rep.DisableFwd, &rep.FloodMax, &rep.FloodMaxUnscoped, &rep.FloodMaxAdvert,
-		&rep.LoopDetect, &rep.PathHashSize, &rep.TxDelayFactor, &rep.DirectTxDelayFactor, &rep.RxDelayBase, &rep.MultiAcks, &rep.FloodScope, &rep.HomeRegion, &rep.AdminPassword, &rep.GuestPassword, &rep.OwnerInfo, &regionsJSON, &peersJSON, &rep.DedupeHold)
+		&rep.LoopDetect, &rep.PathHashSize, &rep.TxDelayFactor, &rep.DirectTxDelayFactor, &rep.RxDelayBase, &rep.MultiAcks, &rep.FloodScope, &rep.HomeRegion, &rep.AdminPassword, &rep.GuestPassword, &rep.ReadOnlyPassword, &rep.OwnerInfo, &regionsJSON, &peersJSON, &rep.DedupeHold)
 	if err != nil {
 		return nil, err // includes sql.ErrNoRows for "no repeater configured"
 	}
@@ -150,11 +157,11 @@ func (r *RepeaterRepo) Set(ctx context.Context, rep *Repeater) error {
 			(id, name, private_key, pubkey, latitude, longitude, advert_interval,
 			 flood_advert_interval, disable_fwd, flood_max, flood_max_unscoped, flood_max_advert,
 			 loop_detect, path_hash_size, tx_delay_factor, direct_tx_delay_factor, rx_delay_base, multi_acks,
-			 flood_scope, home_region, admin_password, guest_password, owner_info, regions, relay_peers, dedupe_hold)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 flood_scope, home_region, admin_password, guest_password, read_only_password, owner_info, regions, relay_peers, dedupe_hold)
+		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rep.Name, rep.PrivateKey, rep.PubKey, rep.Latitude, rep.Longitude, rep.AdvertInterval,
 		rep.FloodAdvertInterval, rep.DisableFwd, rep.FloodMax, rep.FloodMaxUnscoped, rep.FloodMaxAdvert,
-		rep.LoopDetect, rep.PathHashSize, rep.TxDelayFactor, rep.DirectTxDelayFactor, rep.RxDelayBase, rep.MultiAcks, cmp.Or(rep.FloodScope, "everywhere"), rep.HomeRegion, rep.AdminPassword, rep.GuestPassword, rep.OwnerInfo, string(regionsJSON), string(peersJSON), rep.DedupeHold)
+		rep.LoopDetect, rep.PathHashSize, rep.TxDelayFactor, rep.DirectTxDelayFactor, rep.RxDelayBase, rep.MultiAcks, cmp.Or(rep.FloodScope, "everywhere"), rep.HomeRegion, rep.AdminPassword, rep.GuestPassword, rep.ReadOnlyPassword, rep.OwnerInfo, string(regionsJSON), string(peersJSON), rep.DedupeHold)
 	if err != nil {
 		return fmt.Errorf("upserting repeater: %w", err)
 	}

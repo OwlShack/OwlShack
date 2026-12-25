@@ -468,3 +468,20 @@ func TestTelemetryReportsZeroVoltsWhenTheHostHasNoBattery(t *testing.T) {
 		t.Errorf("got %+v, want the battery plus the temperature", readings)
 	}
 }
+
+// handleLoginReq: the read-only password is worth READ_ONLY, and a blank one is no password at all.
+func TestAuthorise(t *testing.T) {
+	r := testRepeater(config.RepeaterConfig{AdminPassword: "adm", GuestPassword: "gst", ReadOnlyPassword: "look"})
+	for password, want := range map[string]int{"adm": server.PermAdmin, "gst": server.PermGuest, "look": server.PermReadOnly} {
+		if perms, ok := r.authorise(password); !ok || perms != want {
+			t.Errorf("%q: %d %v, want %d", password, perms, ok, want)
+		}
+	}
+	if _, ok := r.authorise(""); ok {
+		t.Error("a blank login got in with every password set")
+	}
+	blank := testRepeater(config.RepeaterConfig{AdminPassword: "adm"})
+	if perms, ok := blank.authorise(""); !ok || perms != server.PermGuest {
+		t.Errorf("blank login with a blank guest password: %d %v, want a guest", perms, ok)
+	}
+}

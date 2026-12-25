@@ -236,6 +236,7 @@ func assembleFromRows(rows *configRows) *config.Config {
 			HomeRegion:          r.HomeRegion,
 			AdminPassword:       r.AdminPassword,
 			GuestPassword:       r.GuestPassword,
+			ReadOnlyPassword:    r.ReadOnlyPassword,
 			OwnerInfo:           r.OwnerInfo,
 			DedupeHold:          r.DedupeHold,
 		}
@@ -444,6 +445,7 @@ func writeRepeater(ctx context.Context, st *store.Store, cfg *config.Config) err
 		HomeRegion:          r.HomeRegion,
 		AdminPassword:       r.AdminPassword,
 		GuestPassword:       r.GuestPassword,
+		ReadOnlyPassword:    r.ReadOnlyPassword,
 		OwnerInfo:           r.OwnerInfo,
 		Regions:             regions,
 		RelayPeers:          peers,

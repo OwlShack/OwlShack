@@ -705,11 +705,12 @@ type RepeaterRelayInput struct {
 	DedupeHold *float64                   `json:"dedupeHold"`
 }
 
-// RepeaterAdminInput is the Owner & access section; passwords are nil=keep, ""=clear.
+// RepeaterAdminInput is the Owner & access section; passwords are nil=keep, ""=clear, and the ones set must all differ.
 type RepeaterAdminInput struct {
-	OwnerInfo     string  `json:"ownerInfo"`
-	AdminPassword *string `json:"adminPassword"`
-	GuestPassword *string `json:"guestPassword"`
+	OwnerInfo        string  `json:"ownerInfo"`
+	AdminPassword    *string `json:"adminPassword"`
+	GuestPassword    *string `json:"guestPassword"`
+	ReadOnlyPassword *string `json:"readOnlyPassword"`
 }
 
 // RepeaterScopeInput is the region for its own adverts and replies (firmware default_scope): "everywhere" or "region:<name>" naming one of its regions.
