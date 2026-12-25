@@ -19,7 +19,7 @@ export function TabToolbar({
   return (
     <div className="flex items-center justify-between gap-2">
       <div className="flex items-baseline gap-3">
-        <span className="label-overline hidden sm:inline">{label}</span>
+        <span className={cn("label-overline", !count && "hidden sm:inline")}>{label}</span>
         {count !== undefined && count > 0 && (
           <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground/70 tabular-nums">
             {count}

@@ -37,7 +37,7 @@ const onOff = (s: ModemSwitch) => (s.current === null ? null : s.current ? "on" 
 
 // The KISS modem's own controls. Applied at once and on every connect, without the reconnect a radio change needs.
 export function ModemTuningSection() {
-  const { item, loading, error, reload } = useApiObject<ModemTuning>("/api/config/modem", "Failed to read the modem's controls");
+  const { item, setItem, loading, error, reload } = useApiObject<ModemTuning>("/api/config/modem", "Failed to read the modem's controls");
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -46,7 +46,7 @@ export function ModemTuningSection() {
   }, [item]);
 
   if (error) return <LoadErrorAlert message={error} onRetry={reload} />;
-  if (loading || !item || !form || !item.kiss) return null;
+  if (!item || !form || !item.kiss) return null;
 
   const shown = SWITCHES.filter((s) => item[s.key].supported);
   const agc = item.agcReset;
@@ -61,14 +61,14 @@ export function ModemTuningSection() {
     try {
       // A control this modem lacks goes back to "modem", so one kept from another board can't block the save.
       const pick = (k: (typeof SWITCHES)[number]["key"]) => (item[k].supported ? form[k] : "modem");
-      await configApi.putModemTuning({
+      const saved = await configApi.putModemTuning({
         rxBoost: pick("rxBoost"),
         femRxGain: pick("femRxGain"),
         femTxGain: pick("femTxGain"),
         agcResetSecs: !agc.supported || form.agcMode === "modem" ? null : form.agcMode === "off" ? 0 : secs,
       });
+      setItem(saved);
       toast.success("Modem updated");
-      reload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "The modem was not changed");
     } finally {
@@ -81,7 +81,20 @@ export function ModemTuningSection() {
       <SectionTitle eyebrow="kiss modem" title="Receiver tuning" />
       <div className="space-y-4 p-4">
         {!item.connected ? (
-          <p className="text-xs text-muted-foreground">Connect the modem to see and change its controls.</p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">The modem is not connected, so its controls can't be read.</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={reload}
+              disabled={loading}
+              className="rounded-none font-mono text-[10px] uppercase tracking-[0.12em]"
+            >
+              {loading ? <Loader2 className="size-3 animate-spin" /> : null}
+              check again
+            </Button>
+          </div>
         ) : none ? (
           <p className="text-xs text-muted-foreground">
             This modem has no controls to change here. They need MeshCore's KISS modem firmware 1.19 or later.
@@ -120,7 +133,8 @@ export function ModemTuningSection() {
               ) : null}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="font-mono text-[10px] text-muted-foreground/60">
+              <p className="flex-1 basis-64 font-mono text-[10px] text-muted-foreground/60">
+                {dirty ? <span className="text-foreground">Not applied yet: Save at the top leaves these out. </span> : null}
                 Applies at once, without reconnecting. After changing back to Leave to the modem, it keeps its present
                 setting until it is next powered off.
               </p>

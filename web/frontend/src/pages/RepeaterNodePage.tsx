@@ -583,9 +583,9 @@ function AccessTab({
           <Empty text={running ? "no clients yet" : "node not running"} />
         ) : (
           acl.map((c) => (
-            <div key={c.pubkey} className="px-4 py-3 flex items-center gap-3">
+            <div key={c.pubkey} className="px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
               <PeerAvatar name={c.name || c.pubkey.slice(0, 12)} size="sm" />
-              <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="min-w-0 flex-1 basis-40 space-y-0.5">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono text-sm">
                     {c.name || <span className="text-muted-foreground italic">unknown</span>}
@@ -609,7 +609,7 @@ function AccessTab({
                   {c.pubkey.slice(0, 16)}…
                 </code>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="ml-auto flex items-center gap-2 shrink-0">
                 <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                   {c.lastSeen > 0 ? formatSecsAgo(Math.max(0, now - c.lastSeen)) : "—"}
                 </span>

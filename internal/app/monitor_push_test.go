@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -63,7 +64,7 @@ func TestSensorCollect_RenewsTheWatch(t *testing.T) {
 	t.Parallel()
 	sc := newSensorCollector(t)
 	node := &pushingSensor{offAirNode: offAirNode{session: &repeaterclient.Session{IsAdmin: true}}}
-	res, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32), IntervalSecs: 3600}, 1, "sens", func() []store.PushDelta { return watchTemp })
+	res, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32), IntervalSecs: 3600}, 1, "sens", func() ([]store.PushDelta, error) { return watchTemp, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestSensorCollect_RefusedKeepsThePoll(t *testing.T) {
 	t.Parallel()
 	sc := newSensorCollector(t)
 	node := &pushingSensor{offAirNode: offAirNode{session: &repeaterclient.Session{IsAdmin: true}}, subErr: fmt.Errorf("%w: %w", repeaterclient.ErrRejected, repeaterclient.ErrSubscribeRefused)}
-	res, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() []store.PushDelta { return watchTemp })
+	res, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() ([]store.PushDelta, error) { return watchTemp, nil })
 	if err != nil || len(res.Readings) != 1 || res.RetryFailure {
 		t.Errorf("res %+v err %v, want the readings and no retry", res, err)
 	}
@@ -92,7 +93,7 @@ func TestSensorCollect_UnansweredSubscribeRetries(t *testing.T) {
 	t.Parallel()
 	sc := newSensorCollector(t)
 	node := &pushingSensor{offAirNode: offAirNode{session: &repeaterclient.Session{IsAdmin: true}}, subErr: repeaterclient.ErrNoReply}
-	res, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() []store.PushDelta { return watchTemp })
+	res, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() ([]store.PushDelta, error) { return watchTemp, nil })
 	if err != nil || len(res.Readings) != 1 || !res.RetryFailure {
 		t.Errorf("res %+v err %v, want the readings and a retry", res, err)
 	}
@@ -103,7 +104,7 @@ func TestSensorCollect_RejectedSubscribeDoesNotRetry(t *testing.T) {
 	t.Parallel()
 	sc := newSensorCollector(t)
 	node := &pushingSensor{offAirNode: offAirNode{session: &repeaterclient.Session{IsAdmin: true}}, subErr: fmt.Errorf("%w: too big", repeaterclient.ErrRejected)}
-	res, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() []store.PushDelta { return watchTemp })
+	res, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() ([]store.PushDelta, error) { return watchTemp, nil })
 	if err != nil || res.RetryFailure {
 		t.Errorf("res %+v err %v, want no retry", res, err)
 	}
@@ -114,11 +115,22 @@ func TestSensorCollect_PushOffMidPoll(t *testing.T) {
 	t.Parallel()
 	sc := newSensorCollector(t)
 	node := &pushingSensor{offAirNode: offAirNode{session: &repeaterclient.Session{IsAdmin: true}}}
-	if _, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() []store.PushDelta { return nil }); err != nil {
+	if _, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() ([]store.PushDelta, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(node.subs) != 0 {
 		t.Errorf("subscribed %v after push was turned off", node.subs)
+	}
+}
+
+// A contact that can't be read keeps the readings, asks for no watch and tries again soon.
+func TestSensorCollect_UnreadableContactRetries(t *testing.T) {
+	t.Parallel()
+	sc := newSensorCollector(t)
+	node := &pushingSensor{offAirNode: offAirNode{session: &repeaterclient.Session{IsAdmin: true}}}
+	res, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() ([]store.PushDelta, error) { return nil, errors.New("disk") })
+	if err != nil || len(res.Readings) != 1 || !res.RetryFailure || len(node.subs) != 0 {
+		t.Errorf("res %+v err %v subs %v, want the readings, a retry and no subscribe", res, err, node.subs)
 	}
 }
 
@@ -127,7 +139,7 @@ func TestSensorCollect_QuietSensorIsNotSubscribed(t *testing.T) {
 	t.Parallel()
 	sc := newSensorCollector(t)
 	node := &pushingSensor{offAirNode: offAirNode{session: &repeaterclient.Session{IsAdmin: true}}, telemetryErr: repeaterclient.ErrNoReply}
-	if _, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() []store.PushDelta { return watchTemp }); !errors.Is(err, repeaterclient.ErrNoReply) {
+	if _, err := sc.collect(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32)}, 1, "sens", func() ([]store.PushDelta, error) { return watchTemp, nil }); !errors.Is(err, repeaterclient.ErrNoReply) {
 		t.Errorf("err %v, want no reply", err)
 	}
 	if len(node.subs) != 0 {
@@ -203,7 +215,7 @@ func TestRepeaterCollect_Push(t *testing.T) {
 			rc := newSensorCollector(t).admin
 			node := &pushingRepeater{version: tc.version, subErrs: tc.subErrs, relogin: tc.relogin}
 			node.session, node.back, node.problem = &tc.session, true, tc.problem
-			res, err := rc.collectAndWatch(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32), Kind: "repeater", IntervalSecs: 3000, Probes: []string{"status", "telemetry"}}, 1, "rpt", func() []store.PushDelta { return watchTemp })
+			res, err := rc.collectAndWatch(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32), Kind: "repeater", IntervalSecs: 3000, Probes: []string{"status", "telemetry"}}, 1, "rpt", func() ([]store.PushDelta, error) { return watchTemp, nil })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -228,7 +240,7 @@ func TestRepeaterCollect_PushOff(t *testing.T) {
 	t.Parallel()
 	node := &pushingRepeater{subErrs: []error{nil}}
 	node.session, node.back = &repeaterclient.Session{IsAdmin: true}, true
-	if _, err := newSensorCollector(t).admin.collectAndWatch(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32), Kind: "repeater", Probes: []string{"status"}}, 1, "rpt", func() []store.PushDelta { return nil }); err != nil {
+	if _, err := newSensorCollector(t).admin.collectAndWatch(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32), Kind: "repeater", Probes: []string{"status"}}, 1, "rpt", func() ([]store.PushDelta, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(node.subs) != 0 {
@@ -310,16 +322,41 @@ func TestPushContact(t *testing.T) {
 		}
 	}
 	set(store.ContactMetadata{Monitor: true, MonitorPush: true, MonitorPushDeltas: watchTemp})
-	if pushContact(ctx, db, c.ID, pk) == nil {
-		t.Error("a pushing sensor's push was turned away")
+	if ct, err := pushContact(ctx, db, c.ID, pk); ct == nil || err != nil {
+		t.Errorf("a pushing sensor's push was turned away (%v)", err)
 	}
 	set(store.ContactMetadata{Monitor: false, MonitorPush: true, MonitorPushDeltas: watchTemp})
-	if pushContact(ctx, db, c.ID, pk) != nil {
-		t.Error("a push was kept with monitoring off")
+	if ct, err := pushContact(ctx, db, c.ID, pk); ct != nil || err != nil {
+		t.Errorf("a push was kept with monitoring off (%v)", err)
 	}
 	db.WriteSync(func() { err = db.Contacts.Delete(ctx, c.ID, pk) })
-	if err != nil || pushContact(ctx, db, c.ID, pk) != nil {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ct, err := pushContact(ctx, db, c.ID, pk); ct != nil || err != nil {
 		t.Errorf("a push was kept for a deleted contact (%v)", err)
+	}
+}
+
+// A read that fails is never taken for push turned off, which would stop the node's watch, nor for a contact without a password.
+func TestFailedContactReadIsAnError(t *testing.T) {
+	t.Parallel()
+	db := newHealthBackend(t).db
+	rc := newRepeaterCollector(newCompanionRegistry(), db, nil)
+	pk := make([]byte, 32)
+	if w, err := rc.pushWatch(t.Context(), 1, pk)(); w != nil || err != nil {
+		t.Errorf("no contact: %v, %v, want nothing wanted", w, err)
+	}
+	if pw, err := rc.password(t.Context(), 1, pk); pw != "" || err != nil {
+		t.Errorf("no contact: %q, %v, want a blank password", pw, err)
+	}
+	broken, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := rc.pushWatch(broken, 1, pk)(); err == nil {
+		t.Error("a failed read reads as push turned off")
+	}
+	if _, err := rc.password(broken, 1, pk); err == nil {
+		t.Error("a failed read reads as a blank password")
 	}
 }
 

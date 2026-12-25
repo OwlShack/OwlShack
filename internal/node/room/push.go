@@ -171,7 +171,9 @@ func (r *Room) step(ctx context.Context) (wait time.Duration, busy bool) {
 func (r *Room) offer(ctx context.Context, pub [32]byte, since uint32, gen uint64, now time.Time) bool {
 	posts, err := r.store.RoomPosts.Unsynced(ctx, r.id, pub[:], int64(since))
 	if err != nil {
-		r.log.Error("reading a member's posts failed", "error", err)
+		if ctx.Err() == nil {
+			r.log.Error("reading a member's posts failed", "error", err)
+		}
 		return false
 	}
 	if len(posts) == 0 {

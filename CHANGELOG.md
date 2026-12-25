@@ -65,6 +65,12 @@ top until tagged.
   of showing up garbled.
 - **A command sent to your repeater just after a status or sensor request is no longer ignored.**
   The two could arrive out of order, and the repeater took the command for an old one.
+- **Monitoring no longer stops a sensor's pushes, or logs in without the saved password, because of a
+  passing database error.** The poll is tried again instead.
+- **Clearing your repeater's stats can no longer make a packet count jump to a huge number for a
+  moment.**
+- **The repeater's Access list fits narrow phones.** The time a client was last seen used to cover
+  its role.
 - **Long command replies from your repeater reach MeshCore 1.19 devices.** A reply cut in the middle
   of an accented letter or emoji would have been thrown away.
 - **Duplicate packet counts your repeater reports stop at 65535 instead of starting again at 0.**

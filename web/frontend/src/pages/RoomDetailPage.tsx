@@ -211,7 +211,7 @@ function RoomDetail({ id }: { id: number }) {
             >
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
               <span className="min-w-0 wrap-anywhere">
-                This room isn't running, so nobody can join or post.{status.problem ? ` ${status.problem}` : ""}
+                This room isn't running{status.problem ? ` (${status.problem})` : ""}, so nobody can join or post.
               </span>
             </div>
           ) : null}
