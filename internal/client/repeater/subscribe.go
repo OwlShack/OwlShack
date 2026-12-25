@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	meshcore "github.com/OwlShack/meshcore-go"
@@ -20,6 +21,7 @@ type PushProblem string
 const (
 	PushNoProblem   PushProblem = "none"
 	PushNoRegion    PushProblem = "noRegion"    // it answered with an expiry of 0
+	PushNoLocation  PushProblem = "noLocation"  // the same answer to a position watch from a read-only login, which a shared password makes blind to location
 	PushGuestLogin  PushProblem = "guestLogin"  // the firmware never answers a guest's subscribe
 	PushUnsupported PushProblem = "unsupported" // it answers other requests, so its firmware has no subscribe
 )
@@ -84,6 +86,10 @@ func (rm *Client) SendSubscribe(pubkeyHex string, timeoutSecs uint16, deltas []m
 	delete(rm.problems, pubkeyHex)
 	if reply.ExpirySecs == 0 {
 		rm.problems[pubkeyHex] = PushNoRegion
+		if sess := rm.Session(pubkeyHex); sess != nil && !sess.IsAdmin && byte(sess.Permissions)&permRoleMask == permReadOnly &&
+			slices.ContainsFunc(deltas, func(d meshcore.LPPDataValue) bool { return d.Type == meshcore.LPPGPS }) {
+			rm.problems[pubkeyHex] = PushNoLocation
+		}
 		// A refusal keeps the running watch, now under the new tag.
 		if had {
 			rm.subs[tag] = old

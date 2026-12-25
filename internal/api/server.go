@@ -131,6 +131,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/discover", s.handleStartDiscovery)
 	s.mux.HandleFunc("GET /api/discover/regions", s.handleRegionScanState)
 	s.mux.HandleFunc("POST /api/discover/regions", s.handleStartRegionScan)
+	s.mux.HandleFunc("GET /api/config/modem", s.handleGetModemTuning)
+	s.mux.HandleFunc("PUT /api/config/modem", s.handlePutModemTuning)
 	s.mux.HandleFunc("GET /api/spi/boards", s.handleSPIBoards)
 	s.mux.HandleFunc("GET /api/serial/ports", s.handleSerialPorts)
 	s.mux.HandleFunc("GET /api/radio/status", s.handleRadioStatus)

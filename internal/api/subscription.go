@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -35,6 +36,7 @@ var subscribableLPP = map[byte]lppField{
 	meshcore.LPPCurrent: {1000, 65535}, meshcore.LPPConcentration: {1, 65535}, meshcore.LPPPower: {1, 65535},
 	meshcore.LPPDirection:     {1, 65535},
 	meshcore.LPPGenericSensor: {1, 1 << 24}, meshcore.LPPDistance: {1000, 1 << 24}, meshcore.LPPEnergy: {1000, 1 << 24},
+	meshcore.LPPGPS: {1000, 1 << 24}, // metres moved, for a 1.19 sensor only
 }
 
 // checkPushDeltas holds monitorPushDeltas to what a 1.18 sensor or 1.19 repeater can watch; channel, type and value are required.
@@ -80,7 +82,7 @@ func checkPushDeltas(raw json.RawMessage) error {
 		deltas = append(deltas, meshcore.LPPDataValue{Channel: byte(*d.Channel), Type: byte(*d.Type), Value: *d.Value})
 	}
 	if _, err := meshcore.BuildSubscribeRequest(meshcore.SubscribeRequest{MinDeltas: deltas}); len(deltas) > 0 && err != nil {
-		return errors.New("monitorPushDeltas don't fit: a node keeps 14 bytes of changes, and a generic, distance or energy reading takes 6")
+		return errors.New("monitorPushDeltas don't fit: a node keeps 14 bytes of changes, a generic, distance or energy reading takes 6 and a position 11")
 	}
 	return nil
 }
@@ -100,6 +102,9 @@ func checkPushSettings(m store.ContactMetadata, contactType string) error {
 	}
 	if len(m.MonitorPushDeltas) == 0 {
 		return errors.New("monitorPush needs at least one reading in monitorPushDeltas")
+	}
+	if node == "repeater" && slices.ContainsFunc(m.MonitorPushDeltas, func(d store.PushDelta) bool { return d.Type == int(meshcore.LPPGPS) }) {
+		return errors.New("a repeater can't watch its position: only a MeshCore 1.19 sensor can")
 	}
 	if m.MonitorIntervalSecs > int64(longest) {
 		return fmt.Errorf("monitorIntervalSecs %d is over %d: a pushing %s's watch would lapse between polls", m.MonitorIntervalSecs, longest, node)

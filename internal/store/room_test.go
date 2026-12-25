@@ -331,10 +331,10 @@ func TestRoomQueries_UseAnIndex(t *testing.T) {
 	}
 }
 
-func TestMigration035_Rooms(t *testing.T) {
+func TestMigration036_Rooms(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	db := dbAt(t, path, 34)
+	db := dbAt(t, path, 35)
 	exec(t, db, `INSERT INTO companions (id, name) VALUES (1, 'c')`)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)

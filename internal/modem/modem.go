@@ -3,6 +3,7 @@ package modem
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +23,7 @@ const handlerWatchdog = 500 * time.Millisecond
 type State struct {
 	Modem node.Modem
 	Stats StatsProvider
+	Tuner *KissTuner // nil unless the modem is KISS
 	// ParseErrors is intact bytes that did not decode as a MeshCore packet; the radio did its job.
 	ParseErrors *atomic.Uint64
 
@@ -207,6 +209,9 @@ func setupKiss(ctx context.Context, ms *State, cfg *config.Config, connScheme, c
 		hardware.WithHandlerWatchdog(handlerWatchdog),
 	)
 	kissModem.SetErrorHandler(func(err error) {
+		if errors.Is(err, hardware.ErrHwTxBusy) {
+			return // whoever asked is told, and asks again
+		}
 		slog.Warn("modem error", "component", "modem", "error", err)
 	})
 
@@ -240,6 +245,11 @@ func setupKiss(ctx context.Context, ms *State, cfg *config.Config, connScheme, c
 	})
 
 	ms.Modem = kissModem
+	ms.Tuner = NewKissTuner(kissModem)
+	// The radio works without them, so a control that won't take is no reason to refuse the modem.
+	if err := ms.Tuner.Apply(ctx, cfg.KissTuning); err != nil {
+		slog.Warn("modem controls not all set", "component", "modem", "error", err)
+	}
 
 	return nil
 }

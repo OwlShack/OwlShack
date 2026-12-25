@@ -118,6 +118,9 @@ type Config struct {
 	// stored on its own rather than inside Connection, which config reads return in full.
 	ModemToken *string `json:"modemToken,omitempty" yaml:"modemToken,omitempty" toml:"modemToken,omitempty"`
 
+	// KissTuning is what a KISS modem is told on every connect.
+	KissTuning KissTuning `json:"kissTuning,omitzero" yaml:"kissTuning,omitempty" toml:"kissTuning,omitempty"`
+
 	// PERCENTAGE, as the firmware's `set dutycycle` takes it; the library's inverted airtime factor is derived in AirtimeFactorOr. nil = 50%.
 	DutyCycle *float64 `json:"dutyCycle,omitempty" yaml:"dutyCycle,omitempty" toml:"dutyCycle,omitempty"`
 
@@ -142,6 +145,27 @@ type Config struct {
 	NodeType  *string          `json:"nodeType,omitempty" yaml:"nodeType,omitempty" toml:"nodeType,omitempty"`
 	Bots      []BotConfig      `json:"bots,omitempty" yaml:"bots,omitempty" toml:"bot,omitempty"`
 	Observers []legacyObserver `json:"observers,omitempty" yaml:"observers,omitempty" toml:"observer,omitempty"`
+}
+
+// KissTuning is the KISS modem firmware's optional controls (MeshCore 1.19); nil leaves the modem's own setting.
+type KissTuning struct {
+	AGCResetSecs *int  `json:"agcResetSecs,omitempty" yaml:"agcResetSecs,omitempty" toml:"agcResetSecs,omitempty"` // 0 turns it off
+	RxBoost      *bool `json:"rxBoost,omitempty" yaml:"rxBoost,omitempty" toml:"rxBoost,omitempty"`
+	FEMRxGain    *bool `json:"femRxGain,omitempty" yaml:"femRxGain,omitempty" toml:"femRxGain,omitempty"`
+	FEMTxGain    *bool `json:"femTxGain,omitempty" yaml:"femTxGain,omitempty" toml:"femTxGain,omitempty"`
+}
+
+// The firmware keeps the AGC reset interval in 4 s steps, in one byte (KISS_AGC_RESET_MAX_SEC).
+const (
+	AGCResetStepSecs = 4
+	MaxAGCResetSecs  = 1020
+)
+
+func (t KissTuning) Validate() error {
+	if s := t.AGCResetSecs; s != nil && (*s < 0 || *s > MaxAGCResetSecs || *s%AGCResetStepSecs != 0) {
+		return fmt.Errorf("agcResetSecs must be 0 (off) or a multiple of %d up to %d", AGCResetStepSecs, MaxAGCResetSecs)
+	}
+	return nil
 }
 
 func DefaultConfig() Config {

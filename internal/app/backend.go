@@ -37,6 +37,7 @@ type backend struct {
 	rooms      hostedRooms
 	db         *store.Store
 	stats      modem.StatsProvider
+	tuner      *modem.KissTuner // nil unless a KISS modem is connected
 	mux        *node.RadioMux
 	reload     func() error
 	// resetModem asks the supervisor for a reconnect; the same path a vanished serial port takes.

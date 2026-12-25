@@ -34,6 +34,12 @@ top until tagged.
 - **Your repeater can send its sensor readings when they change.** A client logged in with
   read-only access or above can subscribe for up to an hour at a time, and is sent new readings
   within a minute of a change it asked about. The repeater needs a region to send them in.
+- **Watch a sensor for movement.** A MeshCore 1.19 sensor with GPS can push its readings when it has
+  moved further than the distance you set, under Push changes in its Monitoring settings. It needs
+  the sensor's admin password saved.
+- **Tune the receiver of a KISS modem.** With MeshCore's 1.19 KISS firmware, Settings can turn on
+  receive boost, the board's amplifiers and a regular receiver reset. It lists only what your modem
+  has, and sets it again each time the modem connects.
 
 ### Changed
 
@@ -51,6 +57,8 @@ top until tagged.
 
 ### Fixed
 
+- **Choosing a different SPI board or openHop token now takes effect when you save it.** On its own,
+  the change used to wait for the next restart.
 - **Monitoring no longer misses a repeater because another repeater was still passing on its login
   reply.** It now waits a moment after logging in before it asks for the status.
 - **Direct messages and room posts with broken text are ignored**, as MeshCore 1.19 does, instead

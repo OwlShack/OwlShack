@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -257,7 +258,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 	installBackend := func() {
 		liveRadio.Store(ms)
 		srv.SetBackend(&backend{
-			companions: companions, repeater: rep, rooms: rooms, db: db, stats: statsOf(ms), mux: mux,
+			companions: companions, repeater: rep, rooms: rooms, db: db, stats: statsOf(ms), tuner: tunerOf(ms), mux: mux,
 			reload: reload, resetModem: resetModem, discover: disc, sensors: sensorHub, telemetry: telemetry,
 			feedPreview: feedPreview, regionScan: regionScan, mqtt: feed.observer(), apps: apps,
 		})
@@ -350,6 +351,11 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 				radioUp(startRadio(newCfg))
 				stats.started = len(companions)
 			} else {
+				if ms.Tuner != nil && !reflect.DeepEqual(cfg.KissTuning, newCfg.KissTuning) {
+					if err := ms.Tuner.Apply(ctx, newCfg.KissTuning); err != nil {
+						slog.Warn("modem controls not all set", "component", "modem", "error", err)
+					}
+				}
 				companions, stats, err = reloadCompanions(ctx, cfg, newCfg, companions, ms, mux, db, srv.Hub(), echoTracker, telemetry)
 				if err != nil {
 					feed.stop()
