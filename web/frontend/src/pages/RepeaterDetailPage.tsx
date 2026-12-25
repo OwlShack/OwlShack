@@ -93,6 +93,7 @@ import {
   PERM_ALERTS_HI,
   PERM_ALERTS_LO,
   PERM_ALERTS_MASK,
+  PERM_GUEST,
   PERM_ROLE_MASK,
   ROLE_OPTIONS,
   CurrentRoleItem,
@@ -181,7 +182,7 @@ interface NeighborEntry {
 
 export type AdminNodeKind = "repeater" | "sensor" | "room";
 
-// kind only gates what that role's firmware answers: a sensor has no GET_STATUS, GET_NEIGHBOURS, owner info, routing settings or guest password.
+// kind only gates what that role's firmware answers: a sensor has no GET_STATUS, GET_NEIGHBOURS, owner info or routing settings.
 export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind }) {
   const { ref, pubkey } = useParams<{ ref: string; pubkey: string }>();
   const decodedName = ref ?? "";
@@ -230,6 +231,8 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
   const peerName = knownName || (isSensor ? "Sensor" : isRoom ? "Room" : "Repeater");
   const peerType = contact?.type || peer?.type || (isSensor ? "SENSOR" : isRoom ? "ROOM" : "REPEATER");
   const isAdmin = !!session?.isAdmin;
+  // Room logins name their own role; elsewhere the ACL byte says it.
+  const isGuest = !isAdmin && !isRoom && session?.permissions != null && (session.permissions & PERM_ROLE_MASK) === PERM_GUEST;
   // A tab this login can't see (after logging back in with a lesser role) falls back to the first one.
   const tabShown: Record<TabKey, boolean> = {
     status: !isSensor,
@@ -505,7 +508,7 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
                   )}
                 >
                   <Shield className="size-3.5" />
-                  {session?.role ?? (session?.permissions != null ? roleLabel(session.permissions).toLowerCase() : isAdmin ? "admin" : "guest")}
+                  {session?.role ?? (isAdmin ? "admin" : session?.permissions != null ? roleLabel(session.permissions).toLowerCase() : "guest")}
                 </span>
               )}
               <DropdownMenu>
@@ -669,7 +672,7 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
               <MonitoringSettings
                 companionRef={decodedName}
                 pubkey={decodedPubkey}
-                kind={isSensor ? "sensor" : "repeater"}
+                kind={isSensor ? "sensor" : isRoom ? "companion" : "repeater"}
                 metadata={contact?.metadata}
                 onSaved={handleMonitorSaved}
               />
@@ -708,8 +711,13 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
               forceMount
             >
               <div className="space-y-8">
-                <TelemetryPanel apiBase={apiBase} autoFetch={tab === "telemetry"} live={isSensor && companionId != null ? { pubkey: decodedPubkey, companionId } : undefined} />
-                {isSensor && <SeriesPanel apiBase={apiBase} />}
+                <TelemetryPanel apiBase={apiBase} autoFetch={tab === "telemetry"} live={!isRoom && companionId != null ? { pubkey: decodedPubkey, companionId } : undefined} />
+                {isSensor && !isGuest ? <SeriesPanel apiBase={apiBase} /> : null}
+                {isSensor && isGuest ? (
+                  <p className="text-xs text-muted-foreground">
+                    A guest login gets basic telemetry only. Log in with the read-only or admin password for the rest and the history.
+                  </p>
+                ) : null}
               </div>
             </TabsContent>
             {isAdmin && (
@@ -820,10 +828,10 @@ function LoginCard({
       </div>
       <p className="text-xs text-muted-foreground">
         {kind === "sensor"
-          ? "Sensors have no guest password: the admin password grants full access, and a blank password re-authenticates a node already granted access with setperm."
+          ? "The admin password unlocks the configuration panel. On MeshCore 1.19 or later, the read-only password gives telemetry without location, and the guest password basic telemetry. Leave it blank if the sensor has already given this companion access."
           : kind === "room"
             ? "The admin password unlocks the configuration panel; the room password gives read / write; if the room allows it, anything else logs in read-only."
-            : "Login to manage this repeater. Admin login unlocks the configuration panel."}
+            : "The admin password unlocks the configuration panel. The guest password gives status and basic telemetry; on MeshCore 1.19 or later, the read-only password gives full telemetry."}
       </p>
       <div className="space-y-2">
         <Label
@@ -1760,6 +1768,19 @@ function SettingsTab({
   );
 }
 
+// How firmware without a setting answers a get ("??: key") or a set ("unknown config: key").
+const CLI_NO_SETTING_RE = /^\(?(\?\?|unknown config)/i;
+
+// getIfKnown reads a setting newer than some firmware in use; null when the node has no such setting.
+async function getIfKnown(sendCli: (cmd: string) => Promise<string>, key: string): Promise<string | null> {
+  try {
+    return stripPromptPrefix(await sendCli(`get ${key}`));
+  } catch (e) {
+    if (e instanceof Error && CLI_NO_SETTING_RE.test(e.message)) return null;
+    throw e;
+  }
+}
+
 const CLI_ERR_RE = /^\(?(err|unknown|\?\?|not supported|can't|invalid)/i;
 
 function stripPromptPrefix(s: string): string {
@@ -2008,12 +2029,20 @@ function PositionSection({
   );
 }
 
+const ADVERT_LOCATION_OPTIONS: SelectOption[] = [
+  { value: "none", label: "None" },
+  { value: "prefs", label: "Saved position" },
+  { value: "share", label: "GPS position" },
+];
+
 function AdvertSection({
   sendCli,
 }: {
   sendCli: (cmd: string) => Promise<string>;
 }) {
-  const [vals, setVals] = useState({ direct: "", flood: "" });
+  const [vals, setVals] = useState({ direct: "", flood: "", location: "" });
+  // The location policy the node reported: undefined until loaded, null when its firmware has none.
+  const [loadedLocation, setLoadedLocation] = useState<string | null>();
   const [busy, setBusy] = useState<SectionBusy>(null);
 
   const load = useCallback(async () => {
@@ -2021,7 +2050,9 @@ function AdvertSection({
     try {
       const direct = stripPromptPrefix(await sendCli("get advert.interval"));
       const flood = stripPromptPrefix(await sendCli("get flood.advert.interval"));
-      setVals({ direct, flood });
+      const location = await getIfKnown(sendCli, "advert.loc");
+      setVals({ direct, flood, location: location ?? "" });
+      setLoadedLocation(location);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Load failed");
     } finally {
@@ -2034,7 +2065,11 @@ function AdvertSection({
     try {
       if (vals.direct) await sendCli(`set advert.interval ${vals.direct}`);
       if (vals.flood) await sendCli(`set flood.advert.interval ${vals.flood}`);
-      toast.success("Advert intervals saved");
+      if (loadedLocation != null && vals.location !== loadedLocation) {
+        await sendCli(`set advert.loc ${vals.location}`);
+        setLoadedLocation(vals.location);
+      }
+      toast.success("Advert settings saved");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -2044,7 +2079,7 @@ function AdvertSection({
 
   return (
     <SettingsSection
-      title="Advert intervals"
+      title="Adverts"
       eyebrow="beacon"
       icon={<Signal className="size-3.5" />}
     >
@@ -2060,7 +2095,17 @@ function AdvertSection({
             value={vals.flood}
             onChange={(v) => setVals((p) => ({ ...p, flood: v }))}
           />
+          <SelectField
+            label="Location in adverts"
+            value={vals.location}
+            options={ADVERT_LOCATION_OPTIONS}
+            onChange={(v) => setVals((p) => ({ ...p, location: v }))}
+            disabled={loadedLocation == null}
+          />
         </div>
+        {loadedLocation === null ? (
+          <SettingNote>This node's firmware can't set its advert location here; it needs MeshCore 1.19.</SettingNote>
+        ) : null}
         <SectionFooter busy={busy} onLoad={load} onSave={save} />
       </div>
     </SettingsSection>
@@ -2325,6 +2370,12 @@ function OwnerSection({
   );
 }
 
+// What the node reported: null once loaded means its firmware has no such login.
+interface LoadedPasswords {
+  guest: string | null;
+  readOnly: string | null;
+}
+
 function SecuritySection({
   sendCli,
   kind,
@@ -2332,35 +2383,48 @@ function SecuritySection({
   sendCli: (cmd: string) => Promise<string>;
   kind: AdminNodeKind;
 }) {
-  const hasGuest = kind !== "sensor";
   const isRoom = kind === "room";
+  const isSensor = kind === "sensor";
   const [admin, setAdmin] = useState("");
   const [guest, setGuest] = useState("");
+  const [readOnly, setReadOnly] = useState("");
+  const [loaded, setLoaded] = useState<LoadedPasswords | null>(null);
   const [allowReadOnly, setAllowReadOnly] = useState(false);
   const [busy, setBusy] = useState<SectionBusy>(null);
 
   const load = useCallback(async () => {
     setBusy("load");
     try {
-      if (hasGuest) {
-        const guestPw = stripPromptPrefix(await sendCli("get guest.password"));
-        setGuest(guestPw);
-      }
+      // A room stores a read-only password but has no login for it.
+      const ro = isRoom ? null : await getIfKnown(sendCli, "ro.password");
+      // Every sensor stores a guest password; only one with the read-only login takes it.
+      const guestPw = isSensor && ro === null ? null : stripPromptPrefix(await sendCli("get guest.password"));
       if (isRoom) {
         setAllowReadOnly(stripPromptPrefix(await sendCli("get allow.read.only")) === "on");
       }
+      setGuest(guestPw ?? "");
+      setReadOnly(ro ?? "");
+      setLoaded({ guest: guestPw, readOnly: ro });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Load failed");
     } finally {
       setBusy(null);
     }
-  }, [sendCli, hasGuest, isRoom]);
+  }, [sendCli, isRoom, isSensor]);
 
   const save = useCallback(async () => {
     setBusy("save");
     try {
       if (admin) await sendCli(`password ${admin}`);
-      if (hasGuest && guest !== "") await sendCli(`set guest.password ${guest}`);
+      // A blank clears a password, so only one that was loaded first may be sent blank.
+      if (loaded ? loaded.guest !== null && guest !== loaded.guest : guest !== "") {
+        await sendCli(`set guest.password ${guest}`);
+        setLoaded((l) => (l ? { ...l, guest } : l));
+      }
+      if (loaded && loaded.readOnly !== null && readOnly !== loaded.readOnly) {
+        await sendCli(readOnly ? `set ro.password ${readOnly}` : "set ro.password");
+        setLoaded((l) => (l ? { ...l, readOnly } : l));
+      }
       if (isRoom) await sendCli(`set allow.read.only ${allowReadOnly ? "on" : "off"}`);
       toast.success("Security saved");
       setAdmin("");
@@ -2369,7 +2433,7 @@ function SecuritySection({
     } finally {
       setBusy(null);
     }
-  }, [sendCli, admin, guest, allowReadOnly, hasGuest, isRoom]);
+  }, [sendCli, admin, guest, readOnly, loaded, allowReadOnly, isRoom]);
 
   return (
     <SettingsSection
@@ -2384,15 +2448,38 @@ function SecuritySection({
             value={admin}
             onChange={setAdmin}
             type="password"
+            maxLength={MAX_PASSWORD}
           />
-          {hasGuest && (
+          <Field
+            label={isRoom ? "Room password (read / write)" : "Guest password"}
+            value={guest}
+            onChange={setGuest}
+            readOnly={isSensor && loaded?.guest == null}
+            maxLength={MAX_PASSWORD}
+          />
+          {isRoom ? null : (
             <Field
-              label={isRoom ? "Room password (read / write)" : "Guest password"}
-              value={guest}
-              onChange={setGuest}
+              label="Read-only password"
+              value={readOnly}
+              onChange={setReadOnly}
+              readOnly={loaded?.readOnly == null}
+              maxLength={MAX_PASSWORD}
             />
           )}
         </div>
+        {isRoom ? null : (
+          <SettingNote>
+            {loaded === null
+              ? "Load to see and change the other passwords."
+              : loaded.readOnly === null
+                ? isSensor
+                  ? "This sensor's firmware takes only the admin password; guest and read-only logins need MeshCore 1.19."
+                  : "This repeater's firmware has no read-only login; it needs MeshCore 1.19."
+                : isSensor
+                  ? "Blank turns that login off. Read-only gets telemetry without location, guest basic telemetry. The three passwords must differ. A changed read-only password shuts out earlier logins after the next reboot."
+                  : "A blank guest password lets anyone in as a guest; a blank read-only one turns that login off. The three passwords must differ. A changed read-only password shuts out earlier logins after the next reboot."}
+          </SettingNote>
+        )}
         {isRoom && (
           <label className="flex items-center justify-between gap-3 border border-border bg-card px-3 py-2 cursor-pointer">
             <span className="space-y-0.5">
@@ -2408,6 +2495,13 @@ function SecuritySection({
       </div>
     </SettingsSection>
   );
+}
+
+// The firmware keeps 15 characters of a password and drops the rest without saying so.
+const MAX_PASSWORD = 15;
+
+function SettingNote({ children }: { children: ReactNode }) {
+  return <p className="text-xs leading-relaxed text-muted-foreground">{children}</p>;
 }
 
 type SectionBusy = "load" | "save" | null;
@@ -2503,6 +2597,7 @@ function Field({
   readOnly,
   copy,
   type = "text",
+  maxLength,
 }: {
   label: string;
   value: string;
@@ -2510,6 +2605,7 @@ function Field({
   readOnly?: boolean;
   copy?: boolean;
   type?: string;
+  maxLength?: number;
 }) {
   return (
     <div className="space-y-1">
@@ -2521,6 +2617,7 @@ function Field({
           type={type}
           value={value}
           readOnly={readOnly}
+          maxLength={maxLength}
           onChange={(e: ChangeEvent<HTMLInputElement>) =>
             onChange?.(e.target.value)
           }
@@ -2559,12 +2656,14 @@ function SelectField({
   options,
   onChange,
   placeholder = "—",
+  disabled = false,
 }: {
   label: string;
   value: string;
   options: SelectOption[];
   onChange: (v: string) => void;
   placeholder?: string;
+  disabled?: boolean;
 }) {
   // A loaded value missing from the options is appended, so the device's value shows rather than a blank.
   const includesValue = value === "" || options.some((o) => o.value === value);
@@ -2577,7 +2676,7 @@ function SelectField({
       <Label className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
         {label}
       </Label>
-      <Select value={value || undefined} onValueChange={onChange}>
+      <Select value={value || undefined} onValueChange={onChange} disabled={disabled}>
         <SelectTrigger className="rounded-none font-mono text-xs border-border bg-background w-full">
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
