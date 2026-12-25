@@ -43,6 +43,9 @@ type Store struct {
 	Repeater       *RepeaterRepo
 	RepeaterACL    *RepeaterACLRepo
 	AppQueue       *AppQueueRepo
+	Rooms          *RoomRepo
+	RoomMembers    *RoomMemberRepo
+	RoomPosts      *RoomPostRepo
 
 	path       string
 	writerCh   chan func()
@@ -97,6 +100,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		Repeater:       &RepeaterRepo{db: db},
 		RepeaterACL:    &RepeaterACLRepo{db: db},
 		AppQueue:       &AppQueueRepo{db: db},
+		Rooms:          &RoomRepo{db: db},
+		RoomMembers:    &RoomMemberRepo{db: db},
+		RoomPosts:      &RoomPostRepo{db: db},
 		writerCh:       make(chan func(), writerQueueDepth),
 		writerDone:     make(chan struct{}),
 		closing:        make(chan struct{}),

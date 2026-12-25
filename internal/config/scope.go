@@ -120,7 +120,7 @@ type FloodRegion struct {
 	Parent string `json:"parent,omitempty" yaml:"parent,omitempty" toml:"parent,omitempty"`
 }
 
-// LabelRegions are the regions a received flood is named from: the region list, then our repeater's relay regions ("#nz" as nz, "$" ones left out).
+// LabelRegions are the regions a received flood is named from: the region list, then our repeater's and rooms' regions ("#nz" as nz, "$" ones left out).
 func (c *Config) LabelRegions() []*meshcore.Region {
 	seen := make(map[string]bool)
 	var out []*meshcore.Region
@@ -137,6 +137,11 @@ func (c *Config) LabelRegions() []*meshcore.Region {
 	}
 	if c.Repeater != nil {
 		for _, rg := range c.Repeater.Regions {
+			add(rg.Name)
+		}
+	}
+	for _, room := range c.Rooms {
+		for _, rg := range room.Regions {
 			add(rg.Name)
 		}
 	}

@@ -812,6 +812,7 @@ type BackupOptions struct {
 	Triggers     bool     `json:"triggers"`
 	Mqtt         bool     `json:"mqtt"`
 	Repeater     bool     `json:"repeater"`
+	Rooms        bool     `json:"rooms"` // with their members; their posts also follow messageDays
 	Peers        bool     `json:"peers"`
 	MessageDays  int      `json:"messageDays"`
 	PacketDays   int      `json:"packetDays"`
@@ -824,7 +825,9 @@ type BackupOptions struct {
 type BackupEstimate struct {
 	Companions int64 `json:"companions"`
 	Contacts   int64 `json:"contacts"`
+	Rooms      int64 `json:"rooms"`
 	Messages   int64 `json:"messages"`
+	RoomPosts  int64 `json:"roomPosts"`
 	Packets    int64 `json:"packets"`
 	Peers      int64 `json:"peers"`
 	Metrics    int64 `json:"metrics"`
