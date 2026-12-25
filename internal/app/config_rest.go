@@ -117,6 +117,7 @@ func (b *backend) SaveSettings(ctx context.Context, in api.SettingsInput) error 
 				SetupComplete:       setup,
 				FloodRegions:        rows.settings.FloodRegions, // their own endpoint
 				FloodScope:          rows.settings.FloodScope,
+				KissTuning:          rows.settings.KissTuning, // their own endpoint
 			}
 			rows.settings = &row
 			return nil

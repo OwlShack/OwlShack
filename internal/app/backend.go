@@ -36,6 +36,7 @@ type backend struct {
 	repeater   *repeater.Repeater // the single running repeater node, or nil
 	db         *store.Store
 	stats      modem.StatsProvider
+	tuner      *modem.KissTuner // nil unless a KISS modem is connected
 	mux        *node.RadioMux
 	reload     func() error
 	// resetModem asks the supervisor for a reconnect; the same path a vanished serial port takes.

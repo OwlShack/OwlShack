@@ -43,9 +43,11 @@ const RANGE: Record<number, { mult: number; max: number; size: number }> = {
   100: { mult: 1, max: 2 ** 24, size: 4 },
   130: { mult: 1000, max: 2 ** 24, size: 4 },
   131: { mult: 1000, max: 2 ** 24, size: 4 },
+  136: { mult: 1000, max: 2 ** 24, size: 9 }, // metres moved, in the space of a position
 };
+const GPS = 136;
 const TEMPERATURE = 103;
-const DEFAULT_DELTA: Record<number, string> = { [TEMPERATURE]: "0.5", 116: "0.1" };
+const DEFAULT_DELTA: Record<number, string> = { [TEMPERATURE]: "0.5", 116: "0.1", [GPS]: "100" };
 export const MAX_PUSH_READINGS = 3;
 const MAX_PUSH_BYTES = 14; // the node's min_deltas buffer
 
@@ -99,22 +101,23 @@ export function pushProblem(rows: PushRow[]): string | null {
 }
 
 // The readings a watch can find, each once (the sensor finds only the first of a channel and type), and every key the sensor sent.
-function watchable(readings: TelemetryReading[], raw: string): { fresh: PushRow[]; sent: Set<string> } {
+function watchable(kind: PushKind, readings: TelemetryReading[], raw: string): { fresh: PushRow[]; sent: Set<string> } {
   const found = findable(raw);
   const seen = new Set<string>();
   const fresh = readings
     .filter((r) => {
       const k = rowKey(r);
-      if (seen.has(k) || !RANGE[r.type] || typeof r.value !== "number" || !found.has(k)) return false;
+      if (seen.has(k) || !RANGE[r.type] || !found.has(k)) return false;
+      if (r.type === GPS ? kind !== "sensor" : typeof r.value !== "number") return false;
       seen.add(k);
       return true;
     })
-    .map((r) => ({ channel: r.channel, type: r.type, name: r.name, unit: r.unit ?? "", on: false, value: DEFAULT_DELTA[r.type] ?? "1" }));
+    .map((r) => ({ channel: r.channel, type: r.type, ...(r.type === GPS ? { name: "Position moved", unit: "m" } : { name: r.name, unit: r.unit ?? "" }), on: false, value: DEFAULT_DELTA[r.type] ?? "1" }));
   return { fresh, sent: new Set(readings.map(rowKey)) };
 }
 
 // Keeps what was ticked, even a reading missing from this reply (a part that didn't start), but not one the sensor sent and can't find;
-// with nothing ticked, ticks temperature first and then the sensor's order.
+// with nothing ticked, ticks temperature first and then the sensor's order. Never a position, which needs newer firmware and the admin password.
 function mergeReadings(rows: PushRow[], fresh: PushRow[], sent: Set<string>): PushRow[] {
   const had = new Map(rows.map((r) => [rowKey(r), r]));
   const next = fresh.map((r) => {
@@ -125,7 +128,7 @@ function mergeReadings(rows: PushRow[], fresh: PushRow[], sent: Set<string>): Pu
   next.push(...rows.filter((r) => r.on && !seen.has(rowKey(r)) && !sent.has(rowKey(r))));
   if (next.some((r) => r.on)) return next;
   const pick: PushRow[] = [];
-  for (const r of [...next.filter((r) => r.type === TEMPERATURE), ...next.filter((r) => r.type !== TEMPERATURE)]) {
+  for (const r of [...next.filter((r) => r.type === TEMPERATURE), ...next.filter((r) => r.type !== TEMPERATURE && r.type !== GPS)]) {
     if (pick.length < MAX_PUSH_READINGS && bytesOf([...pick, { ...r, on: true }]) <= MAX_PUSH_BYTES) pick.push({ ...r, on: true });
   }
   const ticked = new Set(pick.map(rowKey));
@@ -142,7 +145,7 @@ interface PushStatus {
   active: boolean;
   expires?: string;
   scope?: string;
-  problem: "none" | "noRegion" | "guestLogin" | "unsupported";
+  problem: "none" | "noRegion" | "noLocation" | "guestLogin" | "unsupported";
 }
 
 export type PushKind = "sensor" | "repeater";
@@ -177,7 +180,7 @@ export function PushSettings({
       const r = await fetch(`/api/companions/${companion}/contacts/${encodeURIComponent(pubkey)}/telemetry`);
       if (!r.ok) throw new Error(await apiErrorMessage(r));
       const body: { readings: TelemetryReading[]; raw: string } = await r.json();
-      const { fresh, sent } = watchable(body.readings ?? [], body.raw ?? "");
+      const { fresh, sent } = watchable(kind, body.readings ?? [], body.raw ?? "");
       if (fresh.length === 0) toast.error(`The ${kind} sent no readings it can watch`);
       onRowsChange((prev) => mergeReadings(prev, fresh, sent));
     } catch (e) {
@@ -296,6 +299,9 @@ export function PushSettings({
           <p className="font-mono text-[10px] text-muted-foreground/60 leading-relaxed">
             Only readings the {kind} can track are listed: MeshCore misreads humidity and loses its place in the readings
             after it. There is room for three readings, or two when two of them are generic, distance or energy readings.
+            {rows.some((r) => r.type === GPS)
+              ? " Position moved needs MeshCore 1.19 and the sensor's admin password, and leaves room for only a percentage beside it. Positions come in steps of about 11 m, so a smaller distance pushes when nothing has moved."
+              : ""}
           </p>
         </div>
       )}
@@ -307,6 +313,7 @@ export function PushSettings({
 
 const PUSH_PROBLEM: Record<Exclude<PushStatus["problem"], "none">, (kind: PushKind) => string> = {
   noRegion: (kind) => `The ${kind} refused to push because it has no default region. Set one on its Regions tab.`,
+  noLocation: (kind) => `The ${kind} refused to push. With its read-only password it won't share its position: save its admin password below, or untick Position moved. If it still refuses, set a default region on its Regions tab.`,
   guestLogin: (kind) => `Monitoring is logged in to the ${kind} as a guest, which can't ask for pushes. Save its read-only or admin password below.`,
   unsupported: (kind) => `This ${kind}'s firmware can't push. It needs MeshCore ${kind === "sensor" ? "1.18" : "1.19"} or later.`,
 };

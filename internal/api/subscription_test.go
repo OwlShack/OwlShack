@@ -78,7 +78,9 @@ func TestContactPatch_SensorPush(t *testing.T) {
 		{deltas(`{"channel":2,"type":103}`), "channel, type and value"},
 		{deltas(`{"channel":256,"type":103,"value":1}`), "0-255"},
 		{deltas(`{"channel":2,"type":104,"value":2}`), "humidity"},
-		{deltas(`{"channel":2,"type":136,"value":1}`), "single reading"},
+		{deltas(`{"channel":2,"type":136,"value":16778}`), "from 0.001 to 16777.216"},
+		{deltas(`{"channel":2,"type":136,"value":50},{"channel":1,"type":116,"value":1}`), "a position 11"},
+		{deltas(`{"channel":2,"type":113,"value":1}`), "single reading"},
 		{deltas(`{"channel":2,"type":103,"value":0}`), "from 0.1 to 3276.7"},
 		{deltas(`{"channel":2,"type":103,"value":0.01}`), "from 0.1 to 3276.7"},
 		{deltas(`{"channel":2,"type":103,"value":3276.8}`), "from 0.1 to 3276.7"},
@@ -115,6 +117,14 @@ func TestContactPatch_SensorPush(t *testing.T) {
 	if got, _ := st.Contacts.Get(ctx, c.ID, pub); got.Metadata.MonitorPushDeltas[0] != (store.PushDelta{Channel: 2, Type: 103, Value: 2}) {
 		t.Errorf("stored %+v: the old label leaked into the new reading", got.Metadata.MonitorPushDeltas[0])
 	}
+	moved := `{"monitor":true,"monitorPush":true,"monitorIntervalSecs":3000,"monitorPushDeltas":[{"channel":2,"type":136,"value":100}]}`
+	if code, body := patchKey(rpt, moved); code != http.StatusBadRequest || !strings.Contains(body, "only a MeshCore 1.19 sensor") {
+		t.Errorf("a position watch on a repeater: %d %s, want 400", code, body)
+	}
+	if code, body := patch(moved); code != http.StatusNoContent {
+		t.Errorf("a position watch on a sensor: %d %s, want it saved", code, body)
+	}
+	wantPoll("watching the position")
 	// A repeater keeps a watch for an hour at most, so its polls must be inside that.
 	if code, body := patchKey(rpt, strings.Replace(on, "64800", "3001", 1)); code != http.StatusBadRequest || !strings.Contains(body, "pushing repeater's watch would lapse") {
 		t.Errorf("push on a repeater polled every 3001 s: %d %s, want 400", code, body)

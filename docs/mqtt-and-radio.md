@@ -193,3 +193,14 @@ overrides:
   learned route keeps the size it was learned at. Trigger `pathHashSize` still wins
   over the contact's or companion's default (`resolvePathHashSize`, where 0 = mirror the
   incoming packet).
+
+## KISS modem controls (MeshCore 1.19)
+
+`settings.kiss_*` holds receive boost, the two amplifier gains and the AGC reset
+interval; NULL leaves the modem's own setting. The modem keeps none of them over
+a reboot, so `setupKiss` sends them on every connect, and a config reload sends
+them when they changed. A control that won't take is a warning, never a refused
+modem. `KissTuner` (`internal/modem/kiss_tuning.go`) asks the modem's
+capabilities first: firmware before 1.19 reports none. Gain changes are refused
+while transmitting, so they are retried for up to 8 s. The AGC interval is a
+multiple of 4 s up to 1020, and 0 is off.

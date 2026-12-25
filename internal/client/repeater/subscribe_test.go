@@ -285,3 +285,35 @@ func TestSubscribe_UnsupportedThenUpgraded(t *testing.T) {
 		t.Errorf("watching %v, problem %q after the upgrade", rm.Watching(pk), rm.PushProblem(pk))
 	}
 }
+
+// A sensor gives a shared read-only login no position, with the same answer it gives for having no region.
+func TestSubscribe_PositionRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		perms int
+		typ   byte
+		want  PushProblem
+	}{
+		{"read-only, position", permReadOnly, meshcore.LPPGPS, PushNoLocation},
+		{"read-only, temperature", permReadOnly, meshcore.LPPTemperature, PushNoRegion},
+		{"admin, position", permRoleMask, meshcore.LPPGPS, PushNoRegion},
+	} {
+		rm, sensor, radio, pk, _ := newSubscribeRig(t)
+		rm.sessions[pk].Permissions = tc.perms
+		var asked meshcore.SubscribeRequest
+		go sensor.answer(radio, func(req []byte) []byte {
+			asked, _ = meshcore.ParseSubscribeRequest(req)
+			return meshcore.BuildSubscribeReply(meshcore.SubscribeReply{})
+		})
+		if _, err := rm.SendSubscribe(pk, 600, []meshcore.LPPDataValue{{Channel: 1, Type: tc.typ, Value: 100}}, 2*time.Second); !errors.Is(err, ErrSubscribeRefused) {
+			t.Fatalf("%s: %v, want refused", tc.name, err)
+		}
+		if got := rm.PushProblem(pk); got != tc.want {
+			t.Errorf("%s: problem %q, want %q", tc.name, got, tc.want)
+		}
+		if len(asked.MinDeltas) != 1 || asked.MinDeltas[0].Value != 100 {
+			t.Errorf("%s: asked for %+v, want a change of 100", tc.name, asked.MinDeltas)
+		}
+	}
+}

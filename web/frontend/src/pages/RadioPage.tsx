@@ -14,6 +14,7 @@ import { useApiObject } from "@/hooks/useApiObject";
 import { setTiles, type MapDarkStyle, type MapProvider } from "@/lib/leaflet";
 import { configApi, type FloodRegion, type FloodScope, type Settings, type SpiBoard } from "@/lib/configApi";
 import { FloodRegionsSection } from "@/components/FloodRegionsSection";
+import { ModemTuningSection } from "@/components/ModemTuningSection";
 
 const BANDWIDTHS = [7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500];
 const LOG_LEVELS = ["trace", "debug", "info", "warn", "error"];
@@ -266,6 +267,8 @@ export function RadioPage() {
               </div>
             </div>
           </section>
+
+          <ModemTuningSection />
 
           <FloodRegionsSection
             regions={floodRegions}

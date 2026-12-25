@@ -18,6 +18,9 @@ type Backend interface {
 
 	// SPIBoards lists the radio hats this build knows how to wire.
 	SPIBoards() []SPIBoardInfo
+	// ModemTuning is the KISS modem's optional controls; SaveModemTuning sets them on the modem before storing them.
+	ModemTuning(ctx context.Context) (ModemTuning, error)
+	SaveModemTuning(ctx context.Context, in ModemTuningInput) (ModemTuning, error)
 
 	// RadioStats reports the modem's link counters; on the SPI path they are the radio's only health
 	// signal. False means there is no modem to report on, which must not be answered with zeroes.

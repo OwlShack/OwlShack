@@ -137,6 +137,7 @@ func assembleFromRows(rows *configRows) *config.Config {
 		SetupComplete:       boolPtr(s.SetupComplete),
 		FloodRegions:        floodRegionsToConfig(s.FloodRegions),
 		FloodScope:          config.FloodScope(s.FloodScope),
+		KissTuning:          config.KissTuning(s.KissTuning),
 	}
 
 	chansByComp := make(map[int64][]store.CompanionChannel)
@@ -340,6 +341,7 @@ func writeConfigToTables(ctx context.Context, st *store.Store, cfg *config.Confi
 		SetupComplete:       cfg.SetupComplete != nil && *cfg.SetupComplete,
 		FloodRegions:        floodRegionsToStore(cfg.FloodRegions),
 		FloodScope:          string(cfg.FloodScope),
+		KissTuning:          store.KissTuning(cfg.KissTuning),
 	}); err != nil {
 		return err
 	}

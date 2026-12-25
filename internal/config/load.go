@@ -132,6 +132,10 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("baudRate must be %d for an openHop modem over serial: its firmware runs at no other rate", openhop.DefaultBaudRate)
 	}
 
+	if err := c.KissTuning.Validate(); err != nil {
+		return err
+	}
+
 	if c.Freq != nil && (*c.Freq < 100 || *c.Freq > 1000) {
 		return fmt.Errorf("freq must be between 100 and 1000 MHz")
 	}
@@ -420,6 +424,8 @@ func (c *Config) Validate() error {
 // ModemSettingsChanged reports whether a reload altered a field that requires reconnecting the modem.
 func ModemSettingsChanged(old, new_ *Config) bool {
 	return derefStr(old.Connection) != derefStr(new_.Connection) ||
+		derefStr(old.SPIBoard) != derefStr(new_.SPIBoard) ||
+		derefStr(old.ModemToken) != derefStr(new_.ModemToken) ||
 		derefInt(old.BaudRate) != derefInt(new_.BaudRate) ||
 		derefFloat(old.Freq) != derefFloat(new_.Freq) ||
 		derefFloat(old.Bw) != derefFloat(new_.Bw) ||

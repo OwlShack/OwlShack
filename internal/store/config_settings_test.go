@@ -1,6 +1,7 @@
 package store
 
 import (
+	"reflect"
 	"testing"
 )
 
@@ -32,6 +33,7 @@ func TestSettings_RoundTripsEveryColumn(t *testing.T) {
 		ModemToken:          strPtr("s3cret"),
 		PathHashSize:        intPtr2(2),
 		DutyCyclePct:        fltPtr(12.5),
+		KissTuning:          KissTuning{AGCResetSecs: new(60), RxBoost: new(true), FEMRxGain: new(false), FEMTxGain: new(true)},
 		PacketRetentionDays: 14,
 		SetupComplete:       true,
 	}
@@ -102,6 +104,9 @@ func TestSettings_RoundTripsEveryColumn(t *testing.T) {
 		if c.a == nil || c.b == nil || *c.a != *c.b {
 			t.Errorf("%s: got %v, want %v", c.field, c.b, c.a)
 		}
+	}
+	if !reflect.DeepEqual(got.KissTuning, want.KissTuning) {
+		t.Errorf("kissTuning: got %+v, want %+v", got.KissTuning, want.KissTuning)
 	}
 	if !got.SetupComplete {
 		t.Error("setupComplete: got false, want true")
