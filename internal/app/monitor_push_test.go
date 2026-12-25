@@ -23,7 +23,21 @@ type pushingSensor struct {
 	subErr       error
 	subs         []uint16
 	deltas       []meshcore.LPPDataValue
+	problem      repeaterclient.PushProblem
 }
+
+func (n *pushingSensor) SendOwnerInfoReq(string, time.Duration) (*repeaterclient.OwnerInfo, error) {
+	return nil, repeaterclient.ErrNoReply
+}
+
+func (n *pushingSensor) PushProblem(string) repeaterclient.PushProblem {
+	if n.problem == "" {
+		return repeaterclient.PushNoProblem
+	}
+	return n.problem
+}
+
+func (n *pushingSensor) SetPushProblem(_ string, p repeaterclient.PushProblem) { n.problem = p }
 
 func (n *pushingSensor) SendTelemetryReq(string, time.Duration) (*telemetry.Telemetry, error) {
 	if n.telemetryErr != nil {
@@ -121,6 +135,106 @@ func TestSensorCollect_QuietSensorIsNotSubscribed(t *testing.T) {
 	}
 }
 
+// pushingRepeater answers a poll and owner info; it answers subscribe number i with subErrs[i], the last one from then on.
+type pushingRepeater struct {
+	pushingSensor
+	version string // "" leaves owner info unanswered too
+	asked   int
+	subErrs []error
+	relogin *repeaterclient.Session
+}
+
+func (n *pushingRepeater) SendLogin(string, string, time.Duration) (*repeaterclient.LoginResult, error) {
+	n.loginsTry++
+	if n.relogin == nil {
+		return nil, repeaterclient.ErrNoReply
+	}
+	n.session = n.relogin
+	return &repeaterclient.LoginResult{Success: true}, nil
+}
+
+func (n *pushingRepeater) SendSubscribe(pk string, secs uint16, deltas []meshcore.LPPDataValue, d time.Duration) (meshcore.SubscribeReply, error) {
+	n.subErr = n.subErrs[min(len(n.subs), len(n.subErrs)-1)]
+	return n.pushingSensor.SendSubscribe(pk, secs, deltas, d)
+}
+
+func (n *pushingRepeater) SendOwnerInfoReq(string, time.Duration) (*repeaterclient.OwnerInfo, error) {
+	n.asked++
+	if n.version == "" {
+		return nil, repeaterclient.ErrNoReply
+	}
+	return &repeaterclient.OwnerInfo{FirmwareVersion: n.version}, nil
+}
+
+// A repeater's silence is told apart: firmware before 1.19 has no subscribe and is polled as usual, while a lost packet is asked again or retried soon.
+func TestRepeaterCollect_Push(t *testing.T) {
+	t.Parallel()
+	silent, refused := repeaterclient.ErrNoReply, fmt.Errorf("%w: %w", repeaterclient.ErrRejected, repeaterclient.ErrSubscribeRefused)
+	admin := repeaterclient.Session{IsAdmin: true, Permissions: 3}
+	readOnly := repeaterclient.Session{Permissions: 1}
+	guest := repeaterclient.Session{}
+	for _, tc := range []struct {
+		name    string
+		session repeaterclient.Session
+		relogin *repeaterclient.Session
+		problem repeaterclient.PushProblem // known from an earlier poll
+		version string
+		subErrs []error
+
+		subs, asked, logins int
+		wantProblem         repeaterclient.PushProblem
+		retry               bool
+	}{
+		{name: "answers", session: admin, subErrs: []error{nil}, subs: 1},
+		{name: "a read-only login may subscribe", session: readOnly, subErrs: []error{nil}, subs: 1},
+		{name: "refuses", session: admin, version: "v1.19.0", subErrs: []error{refused}, subs: 1},
+		{name: "old firmware", session: admin, version: "v1.18.0", subErrs: []error{silent}, subs: 1, asked: 1, wantProblem: repeaterclient.PushUnsupported},
+		{name: "known old firmware is asked once", session: admin, problem: repeaterclient.PushUnsupported, version: "v1.18.0", subErrs: []error{silent}, subs: 1, wantProblem: repeaterclient.PushUnsupported},
+		{name: "a lost packet is sent again", session: admin, version: "v1.19.0", subErrs: []error{silent, nil}, subs: 2, asked: 1},
+		{name: "1.19 silent twice retries soon", session: admin, version: "v1.19.1-abc", subErrs: []error{silent}, subs: 2, asked: 1, retry: true},
+		{name: "a build with its own numbering, silent twice", session: admin, version: "myfork", subErrs: []error{silent}, subs: 2, asked: 1, wantProblem: repeaterclient.PushUnsupported},
+		{name: "a repeater that went quiet says nothing of its firmware", session: admin, subErrs: []error{silent}, subs: 1, asked: 1, retry: true},
+		{name: "a guest login is not sent", session: guest, subErrs: []error{nil}, logins: 1, wantProblem: repeaterclient.PushGuestLogin},
+		{name: "a better saved password is used", session: guest, relogin: &readOnly, subErrs: []error{nil}, logins: 1, subs: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rc := newSensorCollector(t).admin
+			node := &pushingRepeater{version: tc.version, subErrs: tc.subErrs, relogin: tc.relogin}
+			node.session, node.back, node.problem = &tc.session, true, tc.problem
+			res, err := rc.collectAndWatch(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32), Kind: "repeater", IntervalSecs: 3000, Probes: []string{"status", "telemetry"}}, 1, "rpt", func() []store.PushDelta { return watchTemp })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Readings) < 2 {
+				t.Errorf("%d readings, want the poll's status and telemetry kept", len(res.Readings))
+			}
+			if len(node.subs) != tc.subs || node.asked != tc.asked || node.loginsTry != tc.logins || node.problem != tc.wantProblem || res.RetryFailure != tc.retry {
+				t.Errorf("%d subscribes, %d owner requests, %d logins, problem %q, retry %v; want %d, %d, %d, %q, %v",
+					len(node.subs), node.asked, node.loginsTry, node.problem, res.RetryFailure, tc.subs, tc.asked, tc.logins, tc.wantProblem, tc.retry)
+			}
+			for _, secs := range node.subs {
+				if secs != 3600 {
+					t.Errorf("asked for %d s, want the repeater's longest, 3600", secs)
+				}
+			}
+		})
+	}
+}
+
+// With push off a repeater's poll asks for no watch.
+func TestRepeaterCollect_PushOff(t *testing.T) {
+	t.Parallel()
+	node := &pushingRepeater{subErrs: []error{nil}}
+	node.session, node.back = &repeaterclient.Session{IsAdmin: true}, true
+	if _, err := newSensorCollector(t).admin.collectAndWatch(t.Context(), node, monitor.Target{Pubkey: make([]byte, 32), Kind: "repeater", Probes: []string{"status"}}, 1, "rpt", func() []store.PushDelta { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(node.subs) != 0 {
+		t.Errorf("subscribed %v with push off", node.subs)
+	}
+}
+
 func TestMonitorInterval(t *testing.T) {
 	t.Parallel()
 	push := store.ContactMetadata{MonitorPush: true}
@@ -128,17 +242,19 @@ func TestMonitorInterval(t *testing.T) {
 		name    string
 		kind    string
 		m       store.ContactMetadata
-		refused bool
+		problem repeaterclient.PushProblem
 		want    int64
 	}{
-		{"pushing gets the short default", "sensor", push, false, pushIntervalSecs},
-		{"refused falls back to the normal default", "sensor", push, true, 0},
-		{"the operator's interval wins", "sensor", store.ContactMetadata{MonitorPush: true, MonitorIntervalSecs: 900}, false, 900},
-		{"push off", "sensor", store.ContactMetadata{}, false, 0},
-		{"not a sensor", "repeater", push, false, 0},
+		{"pushing gets the short default", "sensor", push, repeaterclient.PushNoProblem, pushIntervalSecs},
+		{"a repeater's is inside its hour", "repeater", push, repeaterclient.PushNoProblem, repeaterPushIntervalSecs},
+		{"refused falls back to the normal default", "sensor", push, repeaterclient.PushNoRegion, 0},
+		{"old firmware falls back too", "repeater", push, repeaterclient.PushUnsupported, 0},
+		{"the operator's interval wins", "sensor", store.ContactMetadata{MonitorPush: true, MonitorIntervalSecs: 900}, repeaterclient.PushNoProblem, 900},
+		{"push off", "sensor", store.ContactMetadata{}, repeaterclient.PushNoProblem, 0},
+		{"a companion never pushes", "companion", push, repeaterclient.PushNoProblem, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := monitorInterval(tc.kind, tc.m, tc.refused); got != tc.want {
+			if got := monitorInterval(tc.kind, tc.m, tc.problem); got != tc.want {
 				t.Errorf("interval %d, want %d", got, tc.want)
 			}
 		})
@@ -148,14 +264,29 @@ func TestMonitorInterval(t *testing.T) {
 func TestPushWatchSecs(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[int64]uint16{0: uint16(monitor.DefaultIntervalSecs + 600), 3600: 4200, 64800: 65400, 86400: 65535} {
-		if got := pushWatchSecs(in); got != want {
-			t.Errorf("pushWatchSecs(%d) = %d, want %d", in, got, want)
+		if got := pushWatchSecs("sensor", in); got != want {
+			t.Errorf("sensor: pushWatchSecs(%d) = %d, want %d", in, got, want)
+		}
+	}
+	for in, want := range map[int64]uint16{0: 3600, 900: 1500, 3000: 3600} {
+		if got := pushWatchSecs("repeater", in); got != want {
+			t.Errorf("repeater: pushWatchSecs(%d) = %d, want %d", in, got, want)
+		}
+	}
+}
+
+func TestFirmwareVersion(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{"v1.19.0": "1 19 true", "1.8": "1 8 true", "v2.0.1-dev": "2 0 true", "dev-1.19": "0 0 false", "": "0 0 false"} {
+		major, minor, ok := firmwareVersion(in)
+		if got := fmt.Sprint(major, minor, ok); got != want {
+			t.Errorf("firmwareVersion(%q) = %s, want %s", in, got, want)
 		}
 	}
 }
 
 // A push is kept only while its contact still asks for pushes.
-func TestPushWanted(t *testing.T) {
+func TestPushContact(t *testing.T) {
 	t.Parallel()
 	db := newHealthBackend(t).db
 	ctx := t.Context()
@@ -178,15 +309,15 @@ func TestPushWanted(t *testing.T) {
 		}
 	}
 	set(store.ContactMetadata{Monitor: true, MonitorPush: true, MonitorPushDeltas: watchTemp})
-	if !pushWanted(ctx, db, c.ID, pk) {
+	if pushContact(ctx, db, c.ID, pk) == nil {
 		t.Error("a pushing sensor's push was turned away")
 	}
 	set(store.ContactMetadata{Monitor: false, MonitorPush: true, MonitorPushDeltas: watchTemp})
-	if pushWanted(ctx, db, c.ID, pk) {
+	if pushContact(ctx, db, c.ID, pk) != nil {
 		t.Error("a push was kept with monitoring off")
 	}
 	db.WriteSync(func() { err = db.Contacts.Delete(ctx, c.ID, pk) })
-	if err != nil || pushWanted(ctx, db, c.ID, pk) {
+	if err != nil || pushContact(ctx, db, c.ID, pk) != nil {
 		t.Errorf("a push was kept for a deleted contact (%v)", err)
 	}
 }

@@ -203,8 +203,8 @@ func TestSubscribe_PushesReachTheHandler(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	if sub, ok := rm.ActiveSubscription(pk); !ok || sub.Scope != "nz" || time.Until(sub.Expires) < 590*time.Second || rm.SubscribeRefused(pk) {
-		t.Errorf("active subscription = %+v, %v, refused %v", sub, ok, rm.SubscribeRefused(pk))
+	if sub, ok := rm.ActiveSubscription(pk); !ok || sub.Scope != "nz" || time.Until(sub.Expires) < 590*time.Second || rm.PushProblem(pk) != PushNoProblem {
+		t.Errorf("active subscription = %+v, %v, problem %v", sub, ok, rm.PushProblem(pk))
 	}
 
 	// The firmware stores a refused request's tag first (SensorMesh.cpp:214), so the running watch pushes under it.
@@ -217,7 +217,7 @@ func TestSubscribe_PushesReachTheHandler(t *testing.T) {
 	if _, err := rm.SendSubscribe(pk, 600, deltas, 2*time.Second); !errors.Is(err, ErrSubscribeRefused) || !errors.Is(err, ErrRejected) {
 		t.Errorf("expiry 0 = %v, want ErrSubscribeRefused", err)
 	}
-	if !rm.SubscribeRefused(pk) {
+	if rm.PushProblem(pk) != PushNoRegion {
 		t.Error("the refusal was not kept")
 	}
 	sensor.respond(append(binary.LittleEndian.AppendUint32(nil, refusedTag), meshcore.BuildTelemetryPush(meshcore.TelemetryPush{LPP: lpp})...))
@@ -232,7 +232,7 @@ func TestSubscribe_PushesReachTheHandler(t *testing.T) {
 	if err := rm.SendUnsubscribe(pk, 2*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := rm.ActiveSubscription(pk); ok || rm.SubscribeRefused(pk) {
+	if _, ok := rm.ActiveSubscription(pk); ok || rm.PushProblem(pk) != PushNoProblem {
 		t.Error("a subscription or refusal is still listed after unsubscribing")
 	}
 	sensor.respond(append(binary.LittleEndian.AppendUint32(nil, pushTag), meshcore.BuildTelemetryPush(meshcore.TelemetryPush{LPP: lpp})...))
@@ -240,5 +240,48 @@ func TestSubscribe_PushesReachTheHandler(t *testing.T) {
 	case <-pushes:
 		t.Error("a push still arrived after unsubscribing")
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestSession_CanSubscribe(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		s    *Session
+		want bool
+	}{
+		{"none held", nil, true},
+		{"guest", &Session{}, false},
+		{"guest with alert bits", &Session{Permissions: 0xC0}, false},
+		{"read-only", &Session{Permissions: 1}, true},
+		{"read-write", &Session{Permissions: 2}, true},
+		{"admin on firmware that sends no role", &Session{IsAdmin: true}, true},
+	} {
+		if got := tc.s.CanSubscribe(); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Firmware without subscribe took no tag, so nothing is left to unsubscribe, and the next answer clears the problem.
+func TestSubscribe_UnsupportedThenUpgraded(t *testing.T) {
+	rm, node, radio, pk, _ := newSubscribeRig(t)
+	deltas := []meshcore.LPPDataValue{{Channel: 1, Type: meshcore.LPPVoltage, Value: 0.1}}
+	if _, err := rm.SendSubscribe(pk, 600, deltas, 20*time.Millisecond); !errors.Is(err, ErrNoReply) {
+		t.Fatalf("silent node: %v, want no reply", err)
+	}
+	<-radio.sent
+	rm.SetPushProblem(pk, PushUnsupported)
+	if rm.Watching(pk) || rm.PushProblem(pk) != PushUnsupported {
+		t.Errorf("watching %v, problem %q; want no watch on a node that can't push", rm.Watching(pk), rm.PushProblem(pk))
+	}
+	go node.answer(radio, func([]byte) []byte {
+		return meshcore.BuildSubscribeReply(meshcore.SubscribeReply{ExpirySecs: 600, Scope: "nz"})
+	})
+	if _, err := rm.SendSubscribe(pk, 600, deltas, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if !rm.Watching(pk) || rm.PushProblem(pk) != PushNoProblem {
+		t.Errorf("watching %v, problem %q after the upgrade", rm.Watching(pk), rm.PushProblem(pk))
 	}
 }

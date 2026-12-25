@@ -243,7 +243,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 		feed = reloadMqtt(ctx, c, companions, rep, mux, ms, nil)
 		mqttObs.Store(feed.observer())
 		compReg.set(companions)
-		pollSensorsSoon(mon, db, companions)
+		pollPushingSoon(mon, db, companions)
 		apps.sync(c, companions, ms, mux)
 		disc = newDiscovery()
 		return nil
@@ -364,7 +364,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 			cfg = newCfg
 			compReg.set(companions)
 			if stats.started > 0 {
-				pollSensorsSoon(mon, db, companions)
+				pollPushingSoon(mon, db, companions)
 			}
 			disc = newDiscovery()
 			installBackend()
