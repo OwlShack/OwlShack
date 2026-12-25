@@ -88,6 +88,20 @@ func (s *Server) SendToClient(req *meshcore.Packet, clientPub [32]byte, payloadT
 	return s.SendPacket(out, nil, delay)
 }
 
+// PushToClient sends what no request asked for: direct along the client's learned route, else flooded in scope at our own path hash size.
+func (s *Server) PushToClient(clientPub [32]byte, payloadType byte, payload []byte, scope *meshcore.Region, delay time.Duration) error {
+	routeType, pathLen, path := s.route(clientPub)
+	if routeType == meshcore.RouteTypeFlood {
+		pathLen = meshcore.MakePathLen(uint8(*s.Settings().PathHashSize), 0)
+	}
+	return s.SendPacket(&meshcore.Packet{
+		Header:     meshcore.MakeHeader(routeType, payloadType, 0),
+		PathLength: pathLen,
+		Path:       path,
+		Payload:    payload,
+	}, scope, delay)
+}
+
 // sendFloodReply ports MyMesh::sendFloodReply + chooseReplyScope: reuse the request's scope, else the default, else unscoped.
 func (s *Server) sendFloodReply(out, req *meshcore.Packet, delay time.Duration) error {
 	out.PathLength = meshcore.MakePathLen(req.PathHashSize(), 0)
@@ -114,10 +128,14 @@ func (s *Server) learnRoute(clientPub [32]byte, path []byte, hashSize uint8) {
 	s.routes.Unlock()
 }
 
-func (s *Server) dropRoute(clientPub [32]byte) {
+// dropClientState forgets what we keep beside the ACL for a client that has left it.
+func (s *Server) dropClientState(clientPub [32]byte) {
 	s.routes.Lock()
 	delete(s.routes.m, clientPub)
 	s.routes.Unlock()
+	s.subs.Lock()
+	delete(s.subs.m, clientPub)
+	s.subs.Unlock()
 }
 
 // HasRoute reports whether SendToClient would go direct.

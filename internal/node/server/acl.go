@@ -122,7 +122,7 @@ func (s *Server) admit(pub [32]byte, shared bool, mutate func(*Client) bool) (Cl
 	s.acl.Unlock()
 	if evicted != nil {
 		s.log.Info("client forgotten to make room", "client", hex.EncodeToString(evicted.PubKey[:6]))
-		s.dropRoute(evicted.PubKey)
+		s.dropClientState(evicted.PubKey)
 	}
 	return next, true
 }
@@ -170,7 +170,7 @@ func (s *Server) forget(pub [32]byte) {
 	s.persist(s.acl.value(pub), Client{PubKey: pub})
 	delete(s.acl.m, pub)
 	s.acl.Unlock()
-	s.dropRoute(pub)
+	s.dropClientState(pub)
 }
 
 // touchClient mutates the cached entry in place; writing back a copy would revert a concurrent setperm. False when it was revoked meanwhile.

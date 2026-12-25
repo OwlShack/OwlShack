@@ -258,3 +258,30 @@ func TestHandleReq_AnswersALoggedInClientAndNoOneElse(t *testing.T) {
 		t.Error("answered a node that never logged in")
 	}
 }
+
+// SUBSCRIBE and UNSUBSCRIBE reach the shared server, and a guest's are not answered.
+func TestSubscribeRequests(t *testing.T) {
+	r := testRepeater(config.RepeaterConfig{FloodScope: config.ScopeRegion("nz"), Regions: []config.RepeaterRegion{{Name: "nz"}}})
+	r.SetNode(node.New(meshcore.NewLocalIdentityFromSeed([32]byte{1}), &recordingRadio{}))
+	t.Cleanup(r.Node().Stop)
+	body, err := meshcore.BuildSubscribeRequest(meshcore.SubscribeRequest{PushTag: 1, TimeoutSecs: 60, MinDeltas: []meshcore.LPPDataValue{{Channel: 1, Type: meshcore.LPPVoltage, Value: 0.1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt := &meshcore.Packet{Header: meshcore.MakeHeader(meshcore.RouteTypeDirect, meshcore.PayloadTypeReq, 0)}
+	for _, c := range []struct {
+		perms int
+		body  []byte
+		want  int // reply length, 0 for none
+	}{
+		{server.PermReadOnly, body, 6},
+		{server.PermReadOnly, []byte{meshcore.ReqTypeUnsubscribe}, 10},
+		{server.PermGuest, body, 0},
+		{server.PermGuest, []byte{meshcore.ReqTypeUnsubscribe}, 0},
+	} {
+		got, ok := r.buildReqResponse(server.Request{Packet: pkt, Client: server.Client{Permissions: c.perms}, Body: c.body})
+		if ok != (c.want > 0) || len(got) != c.want {
+			t.Errorf("role %d request %d: %x %v, want %d bytes", c.perms, c.body[0], got, ok, c.want)
+		}
+	}
+}

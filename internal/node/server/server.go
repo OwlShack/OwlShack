@@ -99,7 +99,8 @@ type Server struct {
 		m map[[32]byte]clientRoute
 	}
 
-	acl aclCache
+	acl  aclCache
+	subs subscriptions
 
 	replyEcho replyEchoGuard
 	errFlags  atomic.Uint32 // the STATUS reply's err_events bits, cleared by `clear stats`
@@ -119,6 +120,7 @@ func New(opts Options, radio any) *Server {
 	}
 	s.routes.m = make(map[[32]byte]clientRoute)
 	s.acl.m = make(map[[32]byte]*Client)
+	s.subs.m = make(map[[32]byte]*subscription)
 	if src, ok := radio.(node.AirtimeSource); ok {
 		s.airtime = src.EstAirtime
 	}
@@ -158,6 +160,7 @@ func (s *Server) Start(ctx context.Context) error {
 	s.mu.Unlock()
 
 	go s.advertLoop(ctx)
+	go s.pushLoop(ctx)
 
 	s.log.Info(s.opts.Role+" started", "pubkey", hex.EncodeToString(s.node.Identity().PublicKeyBytes()[:8]))
 	return nil

@@ -75,6 +75,10 @@ func (r *Repeater) buildReqResponse(req server.Request) ([]byte, bool) {
 		return r.AccessListBody(req, func(c server.Client) bool { return c.Permissions != 0 })
 	case meshcore.ReqTypeGetTelemetryData:
 		return r.TelemetryBody(req), true
+	case meshcore.ReqTypeSubscribe:
+		return r.Subscribe(req)
+	case meshcore.ReqTypeUnsubscribe:
+		return r.Unsubscribe(req)
 	default:
 		return nil, false
 	}
