@@ -15,6 +15,7 @@ import (
 	repeaterclient "github.com/OwlShack/OwlShack/internal/client/repeater"
 	"github.com/OwlShack/OwlShack/internal/config"
 	"github.com/OwlShack/OwlShack/internal/discover"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 	"github.com/OwlShack/OwlShack/internal/modem"
 	"github.com/OwlShack/OwlShack/internal/mqtt"
 	"github.com/OwlShack/OwlShack/internal/node/companion"
@@ -142,7 +143,7 @@ func sendErr(err error) error {
 	switch {
 	case errors.Is(err, node.ErrTxQueueFull):
 		return api.Failed(http.StatusServiceUnavailable, err)
-	case errors.Is(err, node.ErrTextTooLong):
+	case errors.Is(err, node.ErrTextTooLong), errors.Is(err, meshtext.ErrInvalidText):
 		return api.Failed(http.StatusUnprocessableEntity, err)
 	case errors.Is(err, companion.ErrUnknownChannel):
 		return api.Failed(http.StatusNotFound, err)
@@ -275,7 +276,8 @@ func remoteErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, repeaterclient.ErrRejected), errors.Is(err, repeaterclient.ErrRegionLoad), errors.Is(err, repeaterclient.ErrNoRegions):
+	case errors.Is(err, repeaterclient.ErrRejected), errors.Is(err, repeaterclient.ErrRegionLoad), errors.Is(err, repeaterclient.ErrNoRegions),
+		errors.Is(err, node.ErrTextTooLong), errors.Is(err, meshtext.ErrInvalidText):
 		return api.Invalid(err)
 	case errors.Is(err, repeaterclient.ErrBadPubkey):
 		status = http.StatusBadRequest

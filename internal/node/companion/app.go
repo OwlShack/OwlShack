@@ -16,6 +16,7 @@ import (
 
 	"github.com/OwlShack/OwlShack/internal/api"
 	"github.com/OwlShack/OwlShack/internal/config"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 )
 
 // AppSink hears what the firmware would tell the MeshCore app, whether or not an app is connected.
@@ -113,6 +114,9 @@ func (c *Companion) SendAppDM(pubkeyHex, text string, appTimestamp uint32, attem
 	}
 	if len(text) > MaxDMTextBytes {
 		return AppDMSend{}, fmt.Errorf("%w: message is %d bytes, over the %d-byte limit", node.ErrTextTooLong, len(text), MaxDMTextBytes)
+	}
+	if err := meshtext.Check(text); err != nil {
+		return AppDMSend{}, err
 	}
 	s := scopeOf(c.contactScopeHex(pubkeyHex))
 	if scope != nil {

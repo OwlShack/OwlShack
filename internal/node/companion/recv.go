@@ -16,6 +16,7 @@ import (
 	"github.com/OwlShack/OwlShack/internal/config"
 	"github.com/OwlShack/OwlShack/internal/echo"
 	"github.com/OwlShack/OwlShack/internal/meshpath"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 	"github.com/OwlShack/OwlShack/internal/store"
 	"github.com/OwlShack/OwlShack/internal/trigger"
 )
@@ -472,9 +473,10 @@ func (c *Companion) registerPacketHandlers() {
 			return
 		}
 
-		dm, err := meshcore.ParseTextPlaintext(plaintext)
+		// Dropped before the ACK, as in BaseChatMesh::onPeerDataRecv: text the firmware won't take is neither stored nor answered.
+		dm, err := meshtext.Parse(plaintext)
 		if err != nil {
-			c.log.Debug("DM plaintext too short", "error", err)
+			c.log.Debug("dropping unreadable DM", "error", err)
 			return
 		}
 		text := string(dm.Text)

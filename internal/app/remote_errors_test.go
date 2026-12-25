@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/OwlShack/meshcore-go/node"
+
 	"github.com/OwlShack/OwlShack/internal/api"
 	repeaterclient "github.com/OwlShack/OwlShack/internal/client/repeater"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 )
 
 // Each way a remote request fails gets the status that says what to do about it; only the unknown is the server's.
@@ -28,6 +31,8 @@ func TestRemoteErr(t *testing.T) {
 		{fmt.Errorf("setperm %w: nope", repeaterclient.ErrRejected), http.StatusUnprocessableEntity},
 		{repeaterclient.ErrRegionLoad, http.StatusUnprocessableEntity},
 		{repeaterclient.ErrNoRegions, http.StatusUnprocessableEntity},
+		{fmt.Errorf("sending CLI: %w", meshtext.ErrInvalidText), http.StatusUnprocessableEntity},
+		{fmt.Errorf("sending CLI: %w", node.ErrTextTooLong), http.StatusUnprocessableEntity},
 		{errors.New("sending CLI: radio gone"), http.StatusInternalServerError},
 	} {
 		got := http.StatusInternalServerError

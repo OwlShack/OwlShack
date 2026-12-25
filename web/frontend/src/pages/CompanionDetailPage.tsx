@@ -109,6 +109,7 @@ import { contactDetailPath } from "@/lib/routes";
 import { regionName, useSendRegion } from "@/components/RegionSelect";
 import { ChannelKindIcon, channelKind, channelKindLabel, type ChannelKind } from "@/components/ChannelKind";
 import { useApiList } from "@/hooks/useApiList";
+import { apiErrorMessage } from "@/lib/apiError";
 import type { ConfigChannel } from "@/lib/configApi";
 import { cn } from "@/lib/utils";
 
@@ -1247,11 +1248,11 @@ function CompanionChat() {
           }),
         },
       );
-      if (!r.ok) throw new Error("send");
+      if (!r.ok) throw new Error(await apiErrorMessage(r));
       setComposer("");
       setEmojiOpen(false);
-    } catch {
-      toast.error("Send failed");
+    } catch (e) {
+      toast.error(e instanceof Error ? `Send failed: ${e.message}` : "Send failed");
     } finally {
       setSending(false);
     }
@@ -1355,7 +1356,7 @@ function CompanionChat() {
           `/api/companions/${encodeURIComponent(companionRef)}/messages/${m.id}/retry`,
           { method: "POST" },
         );
-        if (!r.ok) throw new Error("retry");
+        if (!r.ok) throw new Error(await apiErrorMessage(r));
         setMessages((prev) => prev.filter((x) => x.id !== m.id));
         const cached = messageCacheRef.current.get(m.channel);
         if (cached) {
@@ -1364,8 +1365,8 @@ function CompanionChat() {
             cached.filter((x) => x.id !== m.id),
           );
         }
-      } catch {
-        toast.error("Retry failed");
+      } catch (e) {
+        toast.error(e instanceof Error ? `Retry failed: ${e.message}` : "Retry failed");
       }
     },
     [companionRef],
