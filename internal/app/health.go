@@ -241,6 +241,7 @@ func (b *backend) radioHealth(now time.Time, act *radioActivity) api.RadioHealth
 		h.TxFailedInARow = tx.FailedInARow
 		h.TxFailingSecs = secsSinceTime(tx.FailingSince, now)
 	}
+	h.InboundDroppedOldest = stats.InboundDroppedOldest
 	h.InboundDroppedNew = stats.InboundDroppedNew
 	h.HandlerSlow = stats.HandlerSlow
 	h.CRCErrors = stats.CRCErrors

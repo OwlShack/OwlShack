@@ -8,10 +8,10 @@ export interface RadioStatus {
   cr: number;
   txPower: number;
 
-  inboundDroppedNew: number;
   handlerSlow: number;
 
   inboundDroppedOldest?: number;
+  inboundDroppedNew?: number;
   rxMetaTimeouts?: number;
   rxMetaMisattributed?: number;
   hwErrors?: number;

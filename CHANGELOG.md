@@ -13,6 +13,18 @@ top until tagged.
   floods your repeater relayed while standing by. Set a repeater to Ignore instead to never relay
   what it relays.
 
+### Fixed
+
+- **On SPI radios, Radio Health now shows dropped receive packets as Queue full (oldest).** The
+  radio makes room by discarding the oldest waiting packet, never the new one, so the count used
+  to sit under the wrong tile.
+
+### Upgrading
+
+- **If a monitor watches `inboundDroppedNew` from `/api/health` on an SPI radio, point it at
+  `inboundDroppedOldest`.** `inboundDroppedNew` is now left out on SPI radios, so a monitor still
+  watching it would never fire again. KISS and openHop radios still report `inboundDroppedNew`.
+
 ## v1.6.1 - 2026-10-27
 
 Baseline `v1.6.0`. Fixes moving a bot to another companion.

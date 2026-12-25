@@ -46,15 +46,15 @@ type DeviceStats struct {
 // counter and 0 means it measured none: a KISS framing fault has no analogue on the SPI path, and a
 // chip-level CRC count has none on the KISS path.
 type LinkStats struct {
-	// InboundDroppedNew is a frame discarded because our inbound queue was full; the SPI driver's own drop count lands here.
-	InboundDroppedNew uint64
+	// Full inbound queue: KISS counts both, SPI only evicts the oldest, openHop reports its single count as new.
+	InboundDroppedOldest *uint64
+	InboundDroppedNew    *uint64
 	// HandlerSlow counts dispatches over the watchdog; DATA dispatch is serial, so one slow handler stalls RX for every consumer.
 	HandlerSlow uint64
 
 	// KISS framing concepts: the SPI chip hands us a decoded packet with its metadata attached, so none of these can occur there.
 	// HwDecodeErrors is a malformed SETHARDWARE frame, i.e. the battery/temp/noise-floor channel, not a mesh packet.
-	HwDecodeErrors       *uint64
-	InboundDroppedOldest *uint64
+	HwDecodeErrors *uint64
 	// Both count signal reports lost on the link, whose packet goes out with no SNR/RSSI: a timeout waited 1 s, a misattribution was caught by the next frame.
 	RxMetaTimeouts      *uint64
 	RxMetaMisattributed *uint64
@@ -155,10 +155,10 @@ func (p *kissStatsProvider) LinkStats() LinkStats {
 	p.mu.Unlock()
 
 	ls := LinkStats{
-		InboundDroppedNew:    s.InboundDroppedNew,
+		InboundDroppedOldest: &s.InboundDroppedOldest,
 		HandlerSlow:          s.HandlerSlow,
 		HwDecodeErrors:       &s.HwDecodeErrors,
-		InboundDroppedOldest: &s.InboundDroppedOldest,
+		InboundDroppedNew:    &s.InboundDroppedNew,
 		RxMetaTimeouts:       &s.RxMetaTimeouts,
 		RxMetaMisattributed:  &s.RxMetaMisattributed,
 		HwErrors:             &s.HwErrors,

@@ -16,8 +16,8 @@ func TestFormatStatus_CountersMapDistinctly(t *testing.T) {
 	}
 	u := func(v uint64) *uint64 { return &v }
 	link := modem.LinkStats{
-		InboundDroppedNew: 8, HandlerSlow: 11, HwDecodeErrors: u(12),
-		InboundDroppedOldest: u(7), RxMetaTimeouts: u(9), RxMetaMisattributed: u(10),
+		InboundDroppedOldest: u(7), HandlerSlow: 11, HwDecodeErrors: u(12),
+		InboundDroppedNew: u(8), RxMetaTimeouts: u(9), RxMetaMisattributed: u(10),
 		HwErrors: u(13), TxOutcomeLost: u(14), RecvErrors: u(15),
 	}
 

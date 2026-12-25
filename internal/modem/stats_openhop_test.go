@@ -95,3 +95,11 @@ func TestOpenhopStatsProvider_LastReplyFollowsStatus(t *testing.T) {
 		t.Fatalf("LastReply moved to %v with the board hung", got)
 	}
 }
+
+// openHop keeps reporting its single drop count as new; only the SPI path moved to oldest.
+func TestOpenhopLinkStats_ReportsDropsAsNew(t *testing.T) {
+	ls := (&openhopStatsProvider{modem: &openhop.Modem{}}).LinkStats()
+	if ls.InboundDroppedNew == nil || ls.InboundDroppedOldest != nil {
+		t.Errorf("openHop drops: new=%v oldest=%v, want new set and oldest absent", ls.InboundDroppedNew, ls.InboundDroppedOldest)
+	}
+}
