@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func TestCLIRadioReadOnly(t *testing.T) {
 // TestUnsupportedCmd: N/A firmware commands return a clear error, not "unknown".
 func TestUnsupportedCmd(t *testing.T) {
 	r := newTestServer(t, Settings{})
-	for _, cmd := range []string{"reboot", "gps on", "sensor list", "poweroff", "start ota"} {
+	for _, cmd := range []string{"reboot", "gps on", "sensor list", "poweroff", "start ota", "get advert.loc", "set advert.loc share"} {
 		if got := r.RunCLI(cmd); got != "ERR: not supported on this node" {
 			t.Errorf("%q = %q, want not-supported error", cmd, got)
 		}
@@ -487,5 +488,23 @@ func TestClearStats(t *testing.T) {
 	}
 	if !r.haveSignal.Load() {
 		t.Errorf("clearStats cleared the last signal reading; the firmware's doesn't")
+	}
+}
+
+// Firmware 1.19 holds the duplicate counters at 0xFFFF.
+func TestCommonStats_DupsSaturate(t *testing.T) {
+	r := newTestServer(t, Settings{})
+	r.routeStats = func() node.RouteStats { return node.RouteStats{DirectDuplicates: 65535, FloodDuplicates: 65536 + 7} }
+	if s := r.CommonStats(); s.DirectDups != 0xFFFF || s.FloodDups != 0xFFFF {
+		t.Errorf("dups %d and %d, want both 65535", s.DirectDups, s.FloodDups)
+	}
+}
+
+func TestSelfReadings_DropsNaN(t *testing.T) {
+	r := newTestServer(t, Settings{}, func(o *Options) {
+		o.BoardStats = func() DeviceStats { return DeviceStats{MCUTempC: math.NaN(), HaveMCUTemp: true} }
+	})
+	if got := r.selfReadings().TempC; got != nil {
+		t.Errorf("temperature %v, want none", *got)
 	}
 }

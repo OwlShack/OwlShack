@@ -5,6 +5,8 @@ import (
 
 	meshcore "github.com/OwlShack/meshcore-go"
 	"github.com/OwlShack/meshcore-go/node"
+
+	"github.com/OwlShack/OwlShack/internal/config"
 )
 
 // Pin the firmware's max_loop_* tables (examples/simple_repeater MyMesh.cpp); a wrong threshold silently changes on-air relay behaviour.
@@ -32,6 +34,36 @@ func TestLoopThreshold(t *testing.T) {
 	for _, c := range cases {
 		if got := loopThreshold(c.level, c.size); got != c.want {
 			t.Errorf("loopThreshold(%q, %d) = %d, want %d", c.level, c.size, got, c.want)
+		}
+	}
+}
+
+// isFloodHopLimitExceeded: flood.max.unscoped also holds for a scoped flood whose code is 0, as that names no region.
+func TestAllowForward_UnscopedCap(t *testing.T) {
+	nz := meshcore.NewRegionFromHashtag("#nz")
+	limit := 2
+	r := testRepeater(config.RepeaterConfig{FloodMaxUnscoped: &limit})
+	r.SetNode(node.New(meshcore.NewLocalIdentityFromSeed([32]byte{1}), &recordingRadio{}, node.WithRegions(nz)))
+	t.Cleanup(r.Node().Stop)
+	for _, c := range []struct {
+		name   string
+		route  byte
+		scoped bool
+		hops   uint8
+		want   bool
+	}{
+		{"unscoped below", meshcore.RouteTypeFlood, false, 1, true},
+		{"unscoped at the cap", meshcore.RouteTypeFlood, false, 2, false},
+		{"code 0 below", meshcore.RouteTypeTransportFlood, false, 1, true},
+		{"code 0 at the cap", meshcore.RouteTypeTransportFlood, false, 2, false},
+		{"scoped at the cap", meshcore.RouteTypeTransportFlood, true, 2, true},
+	} {
+		pkt := &meshcore.Packet{Header: meshcore.MakeHeader(c.route, meshcore.PayloadTypeTxtMsg, 0), PathLength: meshcore.MakePathLen(1, c.hops), Path: []byte{8, 9}[:c.hops], Payload: []byte{1, 2, 3, 4}}
+		if c.scoped {
+			pkt.TransportCode1 = nz.CalcTransportCode(pkt)
+		}
+		if got := r.allowForward(pkt); got != c.want {
+			t.Errorf("%s: relayed %v, want %v", c.name, got, c.want)
 		}
 	}
 }

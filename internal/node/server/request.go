@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/binary"
+	"math"
 
 	meshcore "github.com/OwlShack/meshcore-go"
 
@@ -110,7 +111,7 @@ func (s *Server) selfReadings() sensor.SelfReadings {
 	if ds.HaveBattery {
 		out.BatteryVolts = float64(ds.BatteryMV) / 1000
 	}
-	if ds.HaveMCUTemp {
+	if ds.HaveMCUTemp && !math.IsNaN(ds.MCUTempC) {
 		out.TempC = &ds.MCUTempC
 	}
 	return out

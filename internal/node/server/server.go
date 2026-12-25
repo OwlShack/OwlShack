@@ -101,6 +101,9 @@ type Server struct {
 
 	acl aclCache
 
+	replyEcho replyEchoGuard
+	errFlags  atomic.Uint32 // the STATUS reply's err_events bits, cleared by `clear stats`
+
 	regionLoad *regionLoad // non-nil between `region load` and the blank line ending it; guarded by mu
 
 	mu     sync.Mutex

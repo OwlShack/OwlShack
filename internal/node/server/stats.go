@@ -1,11 +1,15 @@
 package server
 
 import (
+	"math"
 	"time"
 
 	meshcore "github.com/OwlShack/meshcore-go"
 	"github.com/OwlShack/meshcore-go/node"
 )
+
+// errBadText is the firmware's ERR_EVENT bit for a text that is not valid UTF-8 or badly padded.
+const errBadText = 1 << 8
 
 func (s *Server) countRx(data []byte, snr float32, rssi int8, hasSignal bool) {
 	s.recvCount.Add(1)
@@ -109,8 +113,9 @@ func (s *Server) CommonStats() meshcore.CommonStats {
 		SentDirect:  uint32(c.SentDirect),
 		RecvFlood:   uint32(c.Route.FloodReceived),
 		RecvDirect:  uint32(c.Route.DirectReceived),
-		DirectDups:  uint16(c.Route.DirectDuplicates),
-		FloodDups:   uint16(c.Route.FloodDuplicates),
+		DirectDups:  saturate16(c.Route.DirectDuplicates),
+		FloodDups:   saturate16(c.Route.FloodDuplicates),
+		ErrEvents:   uint16(s.errFlags.Load()),
 	}
 	if c.BatteryMV != nil {
 		out.BattMilliVolts = uint16(*c.BatteryMV)
@@ -126,6 +131,8 @@ func (s *Server) CommonStats() meshcore.CommonStats {
 	}
 	return out
 }
+
+func saturate16(n uint64) uint16 { return uint16(min(n, math.MaxUint16)) }
 
 // routeCounters returns the router's RX / dup counters since the last `clear stats`.
 func (s *Server) routeCounters() node.RouteStats {
@@ -151,6 +158,7 @@ func (s *Server) ClearStats() {
 	s.recvCount.Store(0)
 	s.sentFlood.Store(0)
 	s.sentDirect.Store(0)
+	s.errFlags.Store(0)
 	if s.routeStats != nil {
 		base := s.routeStats()
 		s.mu.Lock()

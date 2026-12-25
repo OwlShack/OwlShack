@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"time"
 
 	meshcore "github.com/OwlShack/meshcore-go"
@@ -36,20 +37,29 @@ func (s *Server) HandleText(pkt *meshcore.Packet) {
 		return
 	}
 	plain := txt.Decrypt(secret)
-	if plain == nil || len(plain) < 5 {
+	if len(plain) <= 5 {
 		return
 	}
 	pkt.MarkDoNotRetransmit()
 	if s.opts.OnText == nil && client.Role() != PermAdmin {
 		return // CLI is admin-only
 	}
-	ts := binary.LittleEndian.Uint32(plain[:4])
-	if ts < client.LastTimestamp {
-		return // stale / replay
-	}
 	txtType := plain[4] >> 2
 	if txtType != meshcore.TxtTypeCLIData && txtType != meshcore.TxtTypePlain && txtType != meshcore.TxtTypeCLICommand {
 		return
+	}
+	if !validTextPlaintext(plain) {
+		s.errFlags.Or(errBadText)
+		return
+	}
+	text := cString(plain[5:])
+	if s.replyEcho.matches(plain[:5+len(text)]) {
+		s.log.Warn("ignored one of our own replies sent back as a command", "client", hex.EncodeToString(client.PubKey[:6]))
+		return
+	}
+	ts := binary.LittleEndian.Uint32(plain[:4])
+	if ts < client.LastTimestamp {
+		return // stale / replay
 	}
 
 	s.touchClient(client.PubKey, func(c *Client) { c.LastTimestamp = ts })
@@ -57,7 +67,6 @@ func (s *Server) HandleText(pkt *meshcore.Packet) {
 		s.learnFloodRoute(client.PubKey, pkt)
 	}
 
-	text := cString(plain[5:])
 	m := Text{
 		Packet: pkt, Client: client, Timestamp: ts, Type: txtType, Text: text,
 		Retry:     ts == client.LastTimestamp,
@@ -98,6 +107,7 @@ func (s *Server) sendText(m Text, text string) error {
 	}
 	me := s.node.Identity().PublicKey()
 	plaintext := meshcore.BuildTextPlaintext(time.Unix(int64(ts), 0), meshcore.TxtTypeCLIData<<2, []byte(text))
+	s.replyEcho.note(plaintext)
 	payload, err := EncryptPayload(m.secret, func(mac [2]byte, enc []byte) ([]byte, error) {
 		return (&meshcore.TextMessage{Destination: m.Client.PubKey[0], Source: me[0], MAC: mac, EncryptedPayload: enc}).ToBytes()
 	}, plaintext)

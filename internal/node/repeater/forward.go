@@ -28,7 +28,8 @@ func (r *Repeater) allowForward(pkt *meshcore.Packet) bool {
 		if hops >= r.cfg.FloodMaxOr() {
 			return false
 		}
-		if pkt.RouteType() == meshcore.RouteTypeFlood && hops >= r.cfg.FloodMaxUnscopedOr() {
+		unscoped := pkt.RouteType() == meshcore.RouteTypeFlood || pkt.TransportCode1 == 0
+		if unscoped && hops >= r.cfg.FloodMaxUnscopedOr() {
 			return false
 		}
 		if pkt.PayloadType() == meshcore.PayloadTypeAdvert && hops >= r.cfg.FloodMaxAdvertOr() {
