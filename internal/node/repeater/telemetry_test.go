@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
-	"io"
-	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -14,8 +12,9 @@ import (
 	meshcore "github.com/OwlShack/meshcore-go"
 	"github.com/OwlShack/meshcore-go/node"
 
+	"github.com/OwlShack/OwlShack/internal/config"
+	"github.com/OwlShack/OwlShack/internal/node/server"
 	"github.com/OwlShack/OwlShack/internal/sensor"
-	"github.com/OwlShack/OwlShack/internal/store"
 )
 
 // oneRow is a channel map of a single reading, with the sensor behind it already read.
@@ -32,17 +31,16 @@ func oneRow(ch, typ byte, metric sensor.Metric, v float64) func() ([]sensor.Chan
 
 func telemetryRepeater(t *testing.T, hook func() ([]sensor.ChannelEntry, []sensor.Status)) *Repeater {
 	t.Helper()
-	return &Repeater{
-		log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		telemetry:  hook,
-		boardStats: func() DeviceStats { return DeviceStats{BatteryMV: 4000, HaveBattery: true} },
-	}
+	return testRepeater(config.RepeaterConfig{}, Hooks{
+		Telemetry:  hook,
+		BoardStats: func() server.DeviceStats { return server.DeviceStats{BatteryMV: 4000, HaveBattery: true} },
+	})
 }
 
 // params[0] is an inverse mask, so 0x00 asks for everything.
 func telemetryReply(t *testing.T, r *Repeater, role int, mask byte) string {
 	t.Helper()
-	body, ok := r.buildReqResponse(&store.RepeaterACLEntry{Permissions: role}, []byte{meshcore.ReqTypeGetTelemetryData, mask}, sensor.MaxReplyBody(nil))
+	body, ok := r.buildReqResponse(server.Request{Client: server.Client{Permissions: role}, Body: []byte{meshcore.ReqTypeGetTelemetryData, mask}, MaxBody: sensor.MaxReplyBody(nil)})
 	if !ok {
 		t.Fatal("the node refused to answer a telemetry request")
 	}
@@ -55,7 +53,7 @@ func TestTelemetry_CarriesTheNodesOwnChannelAndTheMap(t *testing.T) {
 
 	// 4.0V at 0.01 on channel 1, then 22.5C at 0.1 on channel 2.
 	const want = "01740190026700E1"
-	if got := telemetryReply(t, r, permReadOnly, 0x00); got != want {
+	if got := telemetryReply(t, r, server.PermReadOnly, 0x00); got != want {
 		t.Fatalf("reply %s, want %s", got, want)
 	}
 }
@@ -64,13 +62,13 @@ func TestTelemetry_EnvironmentPermissionGatesTheMap(t *testing.T) {
 	r := telemetryRepeater(t, oneRow(2, meshcore.LPPTemperature, sensor.Temperature, 22.5))
 
 	// Masking out the environment class leaves the node's own channel behind.
-	got := telemetryReply(t, r, permReadOnly, meshcore.TelemPermEnvironment)
+	got := telemetryReply(t, r, server.PermReadOnly, meshcore.TelemPermEnvironment)
 	if got != "01740190" {
 		t.Fatalf("reply %s, want the node's own channel only", got)
 	}
 
 	// Provokes the negative above: the same map does publish when the permission is there.
-	if again := telemetryReply(t, r, permReadOnly, 0x00); !strings.Contains(again, "026700E1") {
+	if again := telemetryReply(t, r, server.PermReadOnly, 0x00); !strings.Contains(again, "026700E1") {
 		t.Fatalf("reply %s carries no map, so the gate test proves nothing", again)
 	}
 }
@@ -79,10 +77,10 @@ func TestTelemetry_EnvironmentPermissionGatesTheMap(t *testing.T) {
 func TestTelemetry_AGuestGetsTheNodesOwnChannelOnly(t *testing.T) {
 	r := telemetryRepeater(t, oneRow(2, meshcore.LPPTemperature, sensor.Temperature, 22.5))
 
-	if got := telemetryReply(t, r, permGuest, 0x00); got != "01740190" {
+	if got := telemetryReply(t, r, server.PermGuest, 0x00); got != "01740190" {
 		t.Fatalf("a guest got %s, want the node's own channel only", got)
 	}
-	if got := telemetryReply(t, r, permReadOnly, 0x00); !strings.Contains(got, "026700E1") {
+	if got := telemetryReply(t, r, server.PermReadOnly, 0x00); !strings.Contains(got, "026700E1") {
 		t.Fatalf("a read-only login got %s, no map, so the guest test proves nothing", got)
 	}
 }
@@ -104,11 +102,11 @@ func TestMaxReplyBody_IsTheMostTheRequestersAppReceives(t *testing.T) {
 					return false
 				}
 			}
-			payload, err := encPacket(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
+			payload, err := server.EncryptPayload(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
 				return (&meshcore.Response{Destination: 1, Source: 2, MAC: mac, EncryptedPayload: enc}).ToBytes()
 			}, make([]byte, route+sensor.ReplyTagLen+body))
 			if err != nil {
-				t.Fatalf("encPacket: %v", err)
+				t.Fatalf("server.EncryptPayload: %v", err)
 			}
 			// companion_radio pushes [code, reserved, key prefix:6] then what it decrypted past the route and tag, padding included.
 			frame := 8 + len(payload) - 4 - route - sensor.ReplyTagLen
@@ -135,7 +133,7 @@ func TestTelemetry_FallsBackToTheNodesOwnChannelWhenTheMapIsTooBig(t *testing.T)
 			overSize, sensor.MaxReplyBody(nil), meshcore.MaxPacketPayload)
 	}
 
-	got := telemetryReply(t, r, permReadOnly, 0x00)
+	got := telemetryReply(t, r, server.PermReadOnly, 0x00)
 	if len(got)/2 > sensor.MaxReplyBody(nil) {
 		t.Fatalf("reply is %d bytes, over the %d one can carry", len(got)/2, sensor.MaxReplyBody(nil))
 	}
@@ -146,7 +144,7 @@ func TestTelemetry_FallsBackToTheNodesOwnChannelWhenTheMapIsTooBig(t *testing.T)
 
 func TestTelemetry_AnswersWithNothingConfigured(t *testing.T) {
 	r := telemetryRepeater(t, nil)
-	if got := telemetryReply(t, r, permReadOnly, 0x00); got != "01740190" {
+	if got := telemetryReply(t, r, server.PermReadOnly, 0x00); got != "01740190" {
 		t.Fatalf("reply %s, want the node's own channel only", got)
 	}
 }
@@ -206,7 +204,7 @@ func telemetryRequest(t *testing.T, from meshcore.LocalIdentity, to meshcore.Ide
 	plain := make([]byte, 6)
 	binary.LittleEndian.PutUint32(plain, tag)
 	plain[4] = meshcore.ReqTypeGetTelemetryData
-	payload, err := encPacket(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
+	payload, err := server.EncryptPayload(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
 		return (&meshcore.Request{Destination: to.PublicKey()[0], Source: from.PublicKey()[0], MAC: mac, EncryptedPayload: enc}).ToBytes()
 	}, plain)
 	if err != nil {
@@ -222,15 +220,14 @@ func TestHandleReq_AnswersALoggedInClientAndNoOneElse(t *testing.T) {
 	stranger := meshcore.NewLocalIdentityFromSeed([32]byte{3})
 	radio := &recordingRadio{}
 	r := telemetryRepeater(t, oneRow(2, meshcore.LPPTemperature, sensor.Temperature, 22.5))
-	r.node = node.New(self, radio)
-	t.Cleanup(r.node.Stop)
-	r.routes.m = map[[32]byte]clientRoute{}
-	key := hex.EncodeToString(guest.PublicKeyBytes())
-	r.acl.m = map[string]*store.RepeaterACLEntry{key: {PubKey: key, Permissions: permGuest}}
+	r.SetNode(node.New(self, radio))
+	t.Cleanup(r.Node().Stop)
+	r.cfg.AdminPassword, r.cfg.GuestPassword = "pw", "guest"
+	login(t, r, radio, guest, "guest", 1)
 
 	reply := func(from meshcore.LocalIdentity, tag uint32) (string, bool) {
 		t.Helper()
-		r.handleReq(telemetryRequest(t, from, self.Identity, tag))
+		r.HandleReq(telemetryRequest(t, from, self.Identity, tag))
 		sent := radio.take()
 		if len(sent) == 0 {
 			return "", false

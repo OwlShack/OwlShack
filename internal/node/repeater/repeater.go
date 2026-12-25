@@ -1,4 +1,4 @@
-// Package repeater is the repeater personality we run: relay policy, adverts and neighbours, with meshcore-go's router doing the forwarding.
+// Package repeater is the repeater personality we run: relay policy and neighbours on top of the shared server, with meshcore-go's router doing the forwarding.
 package repeater
 
 import (
@@ -11,14 +11,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	meshcore "github.com/OwlShack/meshcore-go"
 	"github.com/OwlShack/meshcore-go/node"
 
 	"github.com/OwlShack/OwlShack/internal/api"
 	"github.com/OwlShack/OwlShack/internal/config"
+	"github.com/OwlShack/OwlShack/internal/node/server"
 	"github.com/OwlShack/OwlShack/internal/sensor"
 	"github.com/OwlShack/OwlShack/internal/store"
 )
+
+const firmwareVerLevel = 2 // FIRMWARE_VER_LEVEL advertised in the login reply
 
 // neighbor is a directly-heard zero-hop repeater (firmware NeighbourInfo), in memory only and lost on restart.
 type neighbor struct {
@@ -29,43 +31,22 @@ type neighbor struct {
 }
 
 type Repeater struct {
-	cfg config.RepeaterConfig
+	*server.Server
 
-	node  *node.Node
-	radio node.MuxRadio
+	cfg   config.RepeaterConfig // guarded by mu
+	mu    sync.Mutex
 	log   *slog.Logger
-
 	store *store.Store
 	hub   *api.Hub
 
-	startedAt time.Time
-	recvCount atomic.Uint64 // raw packets received (radio raw handler)
-	fwdCount  atomic.Uint64 // packets we relayed (allowForward returned true)
+	fwdCount atomic.Uint64 // packets we relayed (allowForward returned true)
 
 	// relayPeers is fixed for the node's life: a relay-policy save restarts it.
 	relayPeers   []relayPeer
 	hasDedupe    bool
 	backupRelays atomic.Uint64 // floods relayed while a dedupe peer is set: the ones it missed
 
-	// TX counters; RX / dup counters come from the router, rebased at `clear stats` via statsBase.
-	sentFlood  atomic.Uint64
-	sentDirect atomic.Uint64
-	routeStats func() node.RouteStats
-	statsBase  node.RouteStats
-	sf         uint8 // spreading factor, for the rx-delay packet score (0 = unknown)
-
-	// Last heard signal and accumulated airtime; airtime is the radio's estimate (0 while its params are unknown), set before the node is live.
-	lastRSSI    atomic.Int32
-	lastSNRx4   atomic.Int32
-	haveSignal  atomic.Bool
-	rxAirtimeMs atomic.Uint64
-	txAirtimeMs atomic.Uint64
-	airtime     func(packetLen int) uint32
-	logging     atomic.Bool // `log start/stop` — per-packet trace to the bot log
-
-	boardStats func() DeviceStats
-	// telemetry is the operator's channel map and the readings behind it; nil publishes no sensors.
-	telemetry func() ([]sensor.ChannelEntry, []sensor.Status)
+	sf uint8 // spreading factor, for the rx-delay packet score (0 = unknown)
 
 	// reconfigure persists + validates + reloads a config change; nil disables config writes, and it restarts this node so it must stay off the dispatch path.
 	reconfigure func(mutate func(*config.RepeaterConfig)) error
@@ -78,31 +59,13 @@ type Repeater struct {
 	}
 
 	// Gate unauthenticated replies (firmware anon_limiter / discover_limiter) so a spammer can't turn us into a beacon.
-	anonLimiter     *rateLimiter
-	discoverLimiter *rateLimiter
+	anonLimiter     *server.RateLimiter
+	discoverLimiter *server.RateLimiter
 
 	neighbors struct {
 		sync.Mutex
 		m map[[32]byte]*neighbor
 	}
-
-	// routes caches each admin client's return path from its flood login; an unknown client gets a flooded reply, so a restart just relearns.
-	routes struct {
-		sync.Mutex
-		m map[[32]byte]clientRoute
-	}
-
-	// acl mirrors the persisted ACL so the packet path never hits the DB; aclPut/aclDelete write through and persist async.
-	acl struct {
-		sync.RWMutex
-		m map[string]*store.RepeaterACLEntry // keyed by full pubkey hex
-	}
-
-	regionLoad *regionLoad // non-nil between `region load` and the blank line ending it; guarded by mu
-
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	runCtx context.Context
 }
 
 // Hooks are the app-provided callbacks the repeater can't build itself.
@@ -110,7 +73,7 @@ type Hooks struct {
 	// Reconfigure persists + validates + reloads a config change; nil disables config writes.
 	Reconfigure func(mutate func(*config.RepeaterConfig)) error
 	// BoardStats is the shared modem's readings as it vouches for them now, read per reply so it must not query the board; nil leaves those fields 0.
-	BoardStats func() DeviceStats
+	BoardStats func() server.DeviceStats
 	// Telemetry is the operator's channel map and the readings behind it; nil publishes no sensors.
 	Telemetry func() ([]sensor.ChannelEntry, []sensor.Status)
 }
@@ -128,29 +91,7 @@ func NewRepeater(cfg config.RepeaterConfig, mux *node.RadioMux, st *store.Store,
 
 	radio := mux.NewRadio()
 	log := slog.Default().With("component", "repeater", "name", name)
-
-	r := &Repeater{
-		cfg:         cfg,
-		radio:       radio,
-		log:         log,
-		store:       st,
-		hub:         hub,
-		reconfigure: hooks.Reconfigure,
-		boardStats:  hooks.BoardStats,
-		telemetry:   hooks.Telemetry,
-	}
-	r.neighbors.m = make(map[[32]byte]*neighbor)
-	r.routes.m = make(map[[32]byte]clientRoute)
-	r.acl.m = make(map[string]*store.RepeaterACLEntry)
-	r.anonLimiter = newRateLimiter(4, 3*time.Minute)     // firmware anon_limiter(4, 180)
-	r.discoverLimiter = newRateLimiter(4, 2*time.Minute) // firmware discover_limiter(4, 120)
-	r.aclLoad()                                          // seed the ACL cache from the DB before handlers register
-	// Set before the node goes live so neither airtime accumulator sees a torn value.
-	if src, ok := radio.(node.AirtimeSource); ok {
-		r.airtime = src.EstAirtime
-	}
-	r.sf = settingsSF(st)
-	r.relayPeers, r.hasDedupe = parseRelayPeers(cfg.RelayPeers)
+	r := newRepeater(cfg, log, radio, st, hub, hooks)
 
 	opts := []node.Option{
 		node.WithMaxPeers(100_000),
@@ -162,21 +103,63 @@ func NewRepeater(cfg config.RepeaterConfig, mux *node.RadioMux, st *store.Store,
 		node.WithExtraAckTransmitCount(r.extraAcks),
 		// A node with no allowForward handler never relays — this is what makes it a repeater.
 		node.WithAllowForwardHandler(r.allowForward),
-		// Firmware repeaters never answer a client's flood PATH with their own; handlePath learns the route.
+		// Firmware repeaters never answer a client's flood PATH with their own; the server learns the route.
 		node.WithoutReciprocalPath(),
 	}
 	// Registering named scopes is what lets allowForward's FindFloodMatch relay their transport-flood packets.
-	named, wildcardFlags := regionsFromConfig(cfg.Regions)
+	named, wildcardFlags := server.MeshRegions(cfg.Regions)
 	if len(named) > 0 {
 		opts = append(opts, node.WithRegions(named...))
 	}
-	r.node = node.New(id, radio, opts...)
-	r.routeStats = r.node.RouteStats
-	r.node.Regions().SetWildcardFlags(wildcardFlags)
+	n := node.New(id, radio, opts...)
+	n.Regions().SetWildcardFlags(wildcardFlags)
 
+	r.Attach(n, radio)
 	r.registerHandlers()
 
 	return r, nil
+}
+
+// newRepeater is the repeater before it has a node; radio is only asked for its airtime.
+func newRepeater(cfg config.RepeaterConfig, log *slog.Logger, radio any, st *store.Store, hub *api.Hub, hooks Hooks) *Repeater {
+	r := &Repeater{
+		cfg:             cfg,
+		log:             log,
+		store:           st,
+		hub:             hub,
+		reconfigure:     hooks.Reconfigure,
+		anonLimiter:     server.NewRateLimiter(4, 3*time.Minute), // firmware anon_limiter(4, 180)
+		discoverLimiter: server.NewRateLimiter(4, 2*time.Minute), // firmware discover_limiter(4, 120)
+	}
+	r.neighbors.m = make(map[[32]byte]*neighbor)
+	r.relayPeers, r.hasDedupe = parseRelayPeers(cfg.RelayPeers)
+
+	opts := server.Options{
+		Log:           log,
+		Store:         st,
+		Role:          "repeater",
+		AdvertType:    "REPEATER",
+		FirmwareLevel: firmwareVerLevel,
+		Settings:      r.settings,
+		Authorise:     r.authorise,
+		OnAnonRequest: r.handleAnonSubReq,
+		OnRequest:     r.buildReqResponse,
+		CLI:           r.cli,
+		ClearStats:    r.clearRelayStats,
+		BoardStats:    hooks.BoardStats,
+		Telemetry:     hooks.Telemetry,
+	}
+	if hooks.Reconfigure != nil {
+		opts.Reconfigure = func(mutate func(*server.Settings)) error {
+			return hooks.Reconfigure(func(c *config.RepeaterConfig) { mutateSettings(c, mutate) })
+		}
+	}
+	if st != nil {
+		r.sf = settingsSF(st)
+		opts.ACL = aclStore{st: st, log: log}
+	}
+	r.Server = server.New(opts, radio)
+	return r
 }
 
 // settingsSF returns 0 when the radio params aren't set.
@@ -188,96 +171,57 @@ func settingsSF(st *store.Store) uint8 {
 	return uint8(*s.SF)
 }
 
-// runContext guards the nil r.runCtx window: node.New registers the radio handler in NewRepeater, so traffic can arrive before Start.
-func (r *Repeater) runContext() context.Context {
+// settings is the shared part of the config with its defaults resolved.
+func (r *Repeater) settings() server.Settings {
+	cfg := r.cfgSnapshot()
+	s := sharedSettings(&cfg)
+	advert, flood, hash, acks := cfg.AdvertIntervalOr(), cfg.FloodAdvertIntervalOr(), cfg.PathHashSizeOr(), cfg.MultiAcksOr()
+	s.AdvertInterval, s.FloodAdvertInterval, s.PathHashSize, s.MultiAcks = &advert, &flood, &hash, &acks
+	return s
+}
+
+func sharedSettings(c *config.RepeaterConfig) server.Settings {
+	return server.Settings{
+		Name: c.Name, Latitude: c.Latitude, Longitude: c.Longitude, OwnerInfo: c.OwnerInfo,
+		AdminPassword: c.AdminPassword, GuestPassword: c.GuestPassword,
+		AdvertInterval: c.AdvertInterval, FloodAdvertInterval: c.FloodAdvertInterval,
+		PathHashSize: c.PathHashSize, MultiAcks: c.MultiAcks,
+		Regions: c.Regions, HomeRegion: c.HomeRegion, FloodScope: c.FloodScope,
+	}
+}
+
+func mutateSettings(c *config.RepeaterConfig, mutate func(*server.Settings)) {
+	s := sharedSettings(c)
+	mutate(&s)
+	c.Name, c.Latitude, c.Longitude, c.OwnerInfo = s.Name, s.Latitude, s.Longitude, s.OwnerInfo
+	c.AdminPassword, c.GuestPassword = s.AdminPassword, s.GuestPassword
+	c.AdvertInterval, c.FloodAdvertInterval = s.AdvertInterval, s.FloodAdvertInterval
+	c.PathHashSize, c.MultiAcks = s.PathHashSize, s.MultiAcks
+	c.Regions, c.HomeRegion, c.FloodScope = s.Regions, s.HomeRegion, s.FloodScope
+}
+
+// cfgSnapshot copies the config under the lock.
+func (r *Repeater) cfgSnapshot() config.RepeaterConfig {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.runCtx == nil {
-		return context.Background()
-	}
-	return r.runCtx
+	return r.cfg
 }
 
-// Node exposes the running node so callers that only need to send or observe packets - node
-// discovery, for one - do not have to be part of the repeater personality.
-func (r *Repeater) Node() *node.Node { return r.node }
-
-func (r *Repeater) Start(ctx context.Context) error {
-	ctx, cancel := context.WithCancel(ctx)
-	r.mu.Lock()
-	r.cancel = cancel
-	r.runCtx = ctx
-	r.startedAt = time.Now()
-	r.mu.Unlock()
-
-	go r.advertLoop(ctx)
-
-	r.log.Info("repeater started", "pubkey", hex.EncodeToString(r.node.Identity().PublicKeyBytes()[:8]))
-	return nil
-}
-
-// deviceStats is read per reply, never kept: the provider drops a reading once the board goes quiet, so a stale one can't go out.
-func (r *Repeater) deviceStats() DeviceStats {
-	if r.boardStats == nil {
-		return DeviceStats{}
+// authorise is simple_repeater's handleLoginReq: a blank guest password admits a blank login.
+func (r *Repeater) authorise(password string) (int, bool) {
+	cfg := r.cfgSnapshot()
+	switch password {
+	case cfg.AdminPassword:
+		return server.PermAdmin, true
+	case cfg.GuestPassword:
+		return server.PermGuest, true
 	}
-	return r.boardStats()
-}
-
-func (r *Repeater) Stop() error {
-	r.mu.Lock()
-	if r.cancel != nil {
-		r.cancel()
-	}
-	r.mu.Unlock()
-	r.node.Stop()
-	return nil
-}
-
-// regionsFromConfig keys each named region as the firmware's getTransportKeysFor does (NewRegion); "*" is never a named region.
-func regionsFromConfig(cfg []config.RepeaterRegion) (named []*meshcore.Region, wildcardFlags uint8) {
-	for _, rg := range cfg {
-		if rg.Name == config.WildcardRegion {
-			if rg.DenyFlood {
-				wildcardFlags = meshcore.RegionDenyFlood
-			}
-			continue
-		}
-		reg := meshcore.NewRegion(rg.Name)
-		if rg.DenyFlood {
-			reg.Flags |= meshcore.RegionDenyFlood
-		}
-		named = append(named, reg)
-	}
-	return named, wildcardFlags
+	return 0, false
 }
 
 // ApplyRegions updates regions in place so a region-only edit doesn't restart the node and wipe neighbours, routes and counters.
 func (r *Repeater) ApplyRegions(regions []config.RepeaterRegion, scope config.FloodScope, homeRegion string) {
-	named, wildcardFlags := regionsFromConfig(regions)
-	rm := r.node.Regions()
-	rm.SetWildcardFlags(wildcardFlags)
-
-	want := make(map[string]*meshcore.Region, len(named))
-	for _, rg := range named {
-		want[rg.Name] = rg
-	}
-	// A deny-flood change is remove+re-add: mutating a returned *Region would race FindFloodMatch on the packet path.
-	for _, cur := range rm.All() {
-		w, keep := want[cur.Name]
-		if !keep {
-			rm.Remove(cur.Name)
-			continue
-		}
-		if cur.Flags == w.Flags {
-			delete(want, cur.Name) // unchanged — leave in place
-		} else {
-			rm.Remove(cur.Name) // re-added below with the new flags
-		}
-	}
-	for _, rg := range want {
-		rm.Add(rg)
-	}
+	r.UpdateRegions(regions)
 
 	r.mu.Lock()
 	r.cfg.Regions = regions
@@ -286,47 +230,41 @@ func (r *Repeater) ApplyRegions(regions []config.RepeaterRegion, scope config.Fl
 	r.mu.Unlock()
 }
 
-func (r *Repeater) Name() string { return r.cfg.Name }
-
-// rateLimiter mirrors the firmware Limiter: max allows per sliding window, and a nil limiter never blocks.
-type rateLimiter struct {
-	mu     sync.Mutex
-	stamps []time.Time
-	max    int
-	window time.Duration
+// aclStore keeps the ACL in repeater_acl.
+type aclStore struct {
+	st  *store.Store
+	log *slog.Logger
 }
 
-func newRateLimiter(max int, window time.Duration) *rateLimiter {
-	return &rateLimiter{max: max, window: window}
-}
-
-func (l *rateLimiter) allow() bool {
-	if l == nil {
-		return true
+func (a aclStore) Load() ([]server.Client, error) {
+	rows, err := a.st.RepeaterACL.List(context.Background())
+	if err != nil {
+		return nil, err
 	}
-	now := time.Now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	kept := l.stamps[:0]
-	for _, t := range l.stamps {
-		if now.Sub(t) < l.window {
-			kept = append(kept, t)
+	var out []server.Client
+	for _, e := range rows {
+		pub, err := hex.DecodeString(e.PubKey)
+		if err != nil || len(pub) != 32 {
+			continue
 		}
+		out = append(out, server.Client{PubKey: [32]byte(pub), Permissions: e.Permissions, LastTimestamp: e.LastTimestamp, LastSeen: e.LastSeen})
 	}
-	if len(kept) >= l.max {
-		l.stamps = kept
-		return false
-	}
-	l.stamps = append(kept, now)
-	return true
+	return out, nil
 }
 
-// DeviceStats are the shared modem's board readings for STATUS and telemetry replies; a false Have flag means no reading, never 0.
-type DeviceStats struct {
-	NoiseFloor     int16
-	HaveNoiseFloor bool
-	BatteryMV      uint16
-	HaveBattery    bool
-	MCUTempC       float64
-	HaveMCUTemp    bool
+func (a aclStore) Save(c server.Client) {
+	e := store.RepeaterACLEntry{PubKey: hex.EncodeToString(c.PubKey[:]), Permissions: c.Permissions, LastTimestamp: c.LastTimestamp, LastSeen: c.LastSeen}
+	a.st.WriteAsync(func() {
+		if err := a.st.RepeaterACL.Upsert(context.Background(), &e); err != nil {
+			a.log.Error("acl upsert failed", "error", err)
+		}
+	})
+}
+
+func (a aclStore) Delete(pub [32]byte) {
+	a.st.WriteAsync(func() {
+		if err := a.st.RepeaterACL.Delete(context.Background(), hex.EncodeToString(pub[:])); err != nil {
+			a.log.Error("acl delete failed", "error", err)
+		}
+	})
 }

@@ -66,10 +66,10 @@ func TestAllowForward_RegionGate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := telemetryRepeater(t, nil)
-			r.node = node.New(meshcore.NewLocalIdentityFromSeed([32]byte{1}), &recordingRadio{}, node.WithRegions(nz))
-			t.Cleanup(r.node.Stop)
+			r.SetNode(node.New(meshcore.NewLocalIdentityFromSeed([32]byte{1}), &recordingRadio{}, node.WithRegions(nz)))
+			t.Cleanup(r.Node().Stop)
 			if tc.denyStar {
-				r.node.Regions().SetWildcardFlags(meshcore.RegionDenyFlood)
+				r.Node().Regions().SetWildcardFlags(meshcore.RegionDenyFlood)
 			}
 			if got := r.allowForward(tc.pkt); got != tc.want {
 				t.Errorf("allowForward = %v, want %v", got, tc.want)

@@ -11,8 +11,8 @@ import (
 
 	"github.com/OwlShack/OwlShack/internal/buildinfo"
 	"github.com/OwlShack/OwlShack/internal/config"
+	"github.com/OwlShack/OwlShack/internal/node/server"
 	"github.com/OwlShack/OwlShack/internal/sensor"
-	"github.com/OwlShack/OwlShack/internal/store"
 )
 
 // Flood requests are answered in a PATH return laid out as the firmware's createPathReturn (Mesh.cpp:448-486) around its replies (MyMesh.cpp:90-145, 262-360).
@@ -22,10 +22,8 @@ func TestFloodReplies_FirmwareLayout(t *testing.T) {
 	radio := &recordingRadio{}
 	r := telemetryRepeater(t, func() ([]sensor.ChannelEntry, []sensor.Status) { return nil, nil })
 	r.cfg.AdminPassword, r.cfg.Name, r.cfg.OwnerInfo = "pw", "Owly", "Wes\nAkl"
-	r.node = node.New(self, radio)
-	t.Cleanup(r.node.Stop)
-	r.routes.m = map[[32]byte]clientRoute{}
-	r.acl.m = map[string]*store.RepeaterACLEntry{}
+	r.SetNode(node.New(self, radio))
+	t.Cleanup(r.Node().Stop)
 	var nb [32]byte
 	nb[0], nb[1], nb[2], nb[3] = 0xA1, 0xA2, 0xA3, 0xA4
 	r.neighbors.m = map[[32]byte]*neighbor{nb: {pubkey: nb, snr: -3.5, heard: time.Now().Add(-10500 * time.Millisecond)}}
@@ -41,24 +39,24 @@ func TestFloodReplies_FirmwareLayout(t *testing.T) {
 	request := func(plain []byte, p []byte, pl byte) []byte {
 		t.Helper()
 		radio.take()
-		payload, err := encPacket(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
+		payload, err := server.EncryptPayload(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
 			return (&meshcore.Request{Destination: self.PublicKey()[0], Source: admin.PublicKey()[0], MAC: mac, EncryptedPayload: enc}).ToBytes()
 		}, plain)
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.handleReq(flood(meshcore.PayloadTypeReq, payload, p, pl))
+		r.HandleReq(flood(meshcore.PayloadTypeReq, payload, p, pl))
 		return returned(t, radio, secret, p, pl)
 	}
 
 	plain := append(binary.LittleEndian.AppendUint32(nil, 1000), "pw"...)
-	payload, err := encPacket(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
+	payload, err := server.EncryptPayload(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
 		return (&meshcore.AnonReq{Destination: self.PublicKey()[0], EphemeralPubKey: admin.PublicKey(), MAC: mac, EncryptedPayload: enc}).ToBytes()
 	}, plain)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.handleAnonReq(flood(meshcore.PayloadTypeAnonReq, payload, path, pathLen))
+	r.HandleAnonReq(flood(meshcore.PayloadTypeAnonReq, payload, path, pathLen))
 	// [server clock:4][OK][keep-alive 0][is admin][permissions][random:4][FIRMWARE_VER_LEVEL]
 	if login := returned(t, radio, secret, path, pathLen); len(login) < 13 || !bytes.Equal(login[4:8], []byte{0, 0, 1, meshcore.PermACLAdmin}) || login[12] != firmwareVerLevel {
 		t.Errorf("login reply = %x, want [clock][00 00 01 03][random][02]", login)
@@ -90,13 +88,13 @@ func TestFloodReplies_FirmwareLayout(t *testing.T) {
 	}
 	radio.take()
 	long := bytes.Repeat([]byte{0xEE}, 64)
-	payload, err = encPacket(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
+	payload, err = server.EncryptPayload(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
 		return (&meshcore.Request{Destination: self.PublicKey()[0], Source: admin.PublicKey()[0], MAC: mac, EncryptedPayload: enc}).ToBytes()
 	}, tagged(2003, meshcore.ReqTypeGetNeighbours, 0, 9, 0, 0, 0, 6, 1, 2, 3, 4))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.handleReq(flood(meshcore.PayloadTypeReq, payload, long, meshcore.MakePathLen(2, 32)))
+	r.HandleReq(flood(meshcore.PayloadTypeReq, payload, long, meshcore.MakePathLen(2, 32)))
 	if sent := radio.take(); len(sent) != 0 {
 		t.Errorf("sent %d packets for a reply too long to return with a 64-byte path, want none", len(sent))
 	}
@@ -133,29 +131,29 @@ func anonRepeater(t *testing.T, regions ...config.RepeaterRegion) (*Repeater, *r
 	radio := &recordingRadio{}
 	r := telemetryRepeater(t, nil)
 	r.cfg.Name, r.cfg.OwnerInfo, r.cfg.Regions = "Owly", "Wes\nAkl", regions
-	r.node = node.New(meshcore.NewLocalIdentityFromSeed([32]byte{1}), radio)
-	t.Cleanup(r.node.Stop)
-	r.anonLimiter = newRateLimiter(100, time.Minute)
+	r.SetNode(node.New(meshcore.NewLocalIdentityFromSeed([32]byte{1}), radio))
+	t.Cleanup(r.Node().Stop)
+	r.anonLimiter = server.NewRateLimiter(100, time.Minute)
 	return r, radio, meshcore.NewLocalIdentityFromSeed([32]byte{2})
 }
 
 // anonReply sends a direct anon sub-request asking for a reply along path, and gives the reply after its tag and clock.
 func anonReply(t *testing.T, r *Repeater, radio *recordingRadio, client meshcore.LocalIdentity, subType byte, pathLen byte, path []byte) []byte {
 	t.Helper()
-	secret, err := client.SharedSecret(r.node.Identity().Identity)
+	secret, err := client.SharedSecret(r.Node().Identity().Identity)
 	if err != nil {
 		t.Fatal(err)
 	}
 	plain := append(binary.LittleEndian.AppendUint32(nil, 4242), subType, pathLen)
-	payload, err := encPacket(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
-		return (&meshcore.AnonReq{Destination: r.node.Identity().PublicKey()[0], EphemeralPubKey: client.PublicKey(), MAC: mac, EncryptedPayload: enc}).ToBytes()
+	payload, err := server.EncryptPayload(secret, func(mac [2]byte, enc []byte) ([]byte, error) {
+		return (&meshcore.AnonReq{Destination: r.Node().Identity().PublicKey()[0], EphemeralPubKey: client.PublicKey(), MAC: mac, EncryptedPayload: enc}).ToBytes()
 	}, append(plain, path...))
 	if err != nil {
 		t.Fatal(err)
 	}
 	radio.take()
 	before := uint32(time.Now().Unix())
-	r.handleAnonReq(&meshcore.Packet{Header: meshcore.MakeHeader(meshcore.RouteTypeDirect, meshcore.PayloadTypeAnonReq, 0), Payload: payload})
+	r.HandleAnonReq(&meshcore.Packet{Header: meshcore.MakeHeader(meshcore.RouteTypeDirect, meshcore.PayloadTypeAnonReq, 0), Payload: payload})
 	sent := radio.take()
 	if len(sent) != 1 {
 		t.Fatalf("sent %d packets for anon request %d, want 1", len(sent), subType)
@@ -198,7 +196,7 @@ func TestAnonSubRequests_FirmwareLayout(t *testing.T) {
 // A discover request and our answers are laid out as simple_repeater's (MyMesh.cpp:806-813, 846-859): 0x90|type, SNR quarter-dB, the tag, then the key or its 8-byte prefix.
 func TestDiscover_FirmwareLayout(t *testing.T) {
 	r, radio, _ := anonRepeater(t)
-	r.discoverLimiter = newRateLimiter(100, time.Minute)
+	r.discoverLimiter = server.NewRateLimiter(100, time.Minute)
 	if err := r.sendDiscover(); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +210,7 @@ func TestDiscover_FirmwareLayout(t *testing.T) {
 		t.Errorf("request = %x, want %x", sent[0], want)
 	}
 
-	pub := r.node.Identity().PublicKeyBytes()
+	pub := r.Node().Identity().PublicKeyBytes()
 	for _, prefixOnly := range []bool{false, true} {
 		flags := byte(0x80)
 		if prefixOnly {
@@ -252,7 +250,7 @@ func TestDiscover_HiddenNodeStaysSilent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, radio, _ := anonRepeater(t)
-			r.discoverLimiter = newRateLimiter(100, time.Minute)
+			r.discoverLimiter = server.NewRateLimiter(100, time.Minute)
 			r.cfg.AdvertInterval, r.cfg.FloodAdvertInterval = tc.local, tc.flood
 			r.handleControl(&meshcore.Packet{
 				Header:  meshcore.MakeHeader(meshcore.RouteTypeDirect, meshcore.PayloadTypeControl, 0),
