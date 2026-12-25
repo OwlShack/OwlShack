@@ -46,6 +46,14 @@
       "hint": "format the file system (serial only)"
     },
     {
+      "command": "eth.status",
+      "hint": "show the Ethernet connection and IP address (Ethernet builds)",
+      "roles": [
+        "repeater",
+        "room"
+      ]
+    },
+    {
       "command": "get ",
       "hint": "read a config value: get <key>",
       "roles": [
