@@ -77,13 +77,13 @@ func modemLinkStats(ls LinkStats, driverErrors, recoveries, handlerSlow uint64) 
 
 func radioLinkStats(s sx12xx.RadioStats) LinkStats {
 	crc, recv, sent := s.PacketsCRCErrors, s.PacketsRecv, s.PacketsSent
-	recvErrs := s.PacketsRecvErrors
+	recvErrs, dropped := s.PacketsRecvErrors, s.PacketsDropped
 	return LinkStats{
-		InboundDroppedNew: s.PacketsDropped,
-		CRCErrors:         &crc,
-		PacketsRecv:       &recv,
-		PacketsSent:       &sent,
-		RecvErrors:        &recvErrs,
+		InboundDroppedOldest: &dropped,
+		CRCErrors:            &crc,
+		PacketsRecv:          &recv,
+		PacketsSent:          &sent,
+		RecvErrors:           &recvErrs,
 	}
 }
 

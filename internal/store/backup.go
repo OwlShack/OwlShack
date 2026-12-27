@@ -204,6 +204,7 @@ type PruneOptions struct {
 	Triggers     bool
 	Mqtt         bool
 	Repeater     bool
+	Rooms        bool // with their members; their posts also follow MessageDays
 	Peers        bool
 	MessageDays  int
 	PacketDays   int
@@ -250,6 +251,7 @@ func PruneBackup(ctx context.Context, path string, opts PruneOptions) error {
 		{"DELETE FROM mqtt_brokers", opts.Mqtt},
 		{"DELETE FROM repeater", opts.Repeater},
 		{"DELETE FROM repeater_acl", opts.Repeater},
+		{"DELETE FROM rooms", opts.Rooms},
 		{"UPDATE mqtt_settings SET node_kind = 'companion' WHERE node_kind = 'repeater'", opts.Repeater},
 		{"DELETE FROM discovered_peers", opts.Peers},
 		{"DELETE FROM hop_pins", opts.Peers}, // a pin names a peer, so it goes with them
@@ -277,6 +279,7 @@ func PruneBackup(ctx context.Context, path string, opts PruneOptions) error {
 	}{
 		{"packets", "received_at", opts.PacketDays, sinceMS},
 		{"messages", "received_at", opts.MessageDays, sinceMS},
+		{"room_posts", "received_at", opts.MessageDays, sinceMS},
 		{"node_metrics", "ts", opts.MetricDays, sinceSecs},
 		{"node_neighbors", "ts", opts.MetricDays, sinceSecs},
 	}
@@ -307,6 +310,7 @@ func PruneBackup(ctx context.Context, path string, opts PruneOptions) error {
 		for _, q := range []string{
 			"UPDATE companions SET private_key = ''",
 			"UPDATE repeater SET private_key = ''",
+			"UPDATE rooms SET private_key = ''",
 		} {
 			if _, err := db.ExecContext(ctx, q); err != nil {
 				return fmt.Errorf("stripping identity keys: %w", err)
@@ -337,7 +341,9 @@ func openWritableDB(path string) (*sql.DB, error) {
 type BackupCounts struct {
 	Companions int64
 	Contacts   int64
+	Rooms      int64
 	Messages   int64
+	RoomPosts  int64
 	Packets    int64
 	Peers      int64
 	Metrics    int64
@@ -379,6 +385,14 @@ func (s *Store) CountForBackup(ctx context.Context, opts PruneOptions) (*BackupC
 		}
 	}
 
+	if opts.Rooms {
+		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM rooms").Scan(&out.Rooms); err != nil {
+			return nil, fmt.Errorf("counting rooms: %w", err)
+		}
+		if err := s.countWindow(ctx, "room_posts", "received_at", sinceMS, opts.MessageDays, &out.RoomPosts); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.countWindow(ctx, "packets", "received_at", sinceMS, opts.PacketDays, &out.Packets); err != nil {
 		return nil, err
 	}

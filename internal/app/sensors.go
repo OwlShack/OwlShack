@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -254,6 +256,13 @@ func (b *backend) TestSensor(ctx context.Context, id int64, in api.SensorInput) 
 	return out, nil
 }
 
+// sameServer reports two addresses with the same scheme, host and port, so a secret saved for one may go to the other.
+func sameServer(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	return errA == nil && errB == nil && strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
 // keepSecrets carries each named secret over from the stored sensor; naming one that is not a secret of its kind, or also sending it, is refused.
 func (b *backend) keepSecrets(id int64, in *api.SensorInput) error {
 	if len(in.KeepSecrets) == 0 {
@@ -282,6 +291,9 @@ func (b *backend) keepSecrets(id int64, in *api.SensorInput) error {
 				secret[f.Key] = f.Secret
 			}
 		}
+	}
+	if !sameServer(stored.Options["url"], in.Options["url"]) {
+		return api.Invalid(errors.New("the address is for another server, so enter the password or token again"))
 	}
 	opts := maps.Clone(in.Options)
 	if opts == nil {

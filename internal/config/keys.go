@@ -58,7 +58,7 @@ func GenerateSeedHex() (string, error) {
 	}
 }
 
-// EnsureNodeKeys generates a private key for every companion and repeater that has none.
+// EnsureNodeKeys generates a private key for every companion, repeater and room that has none.
 func (c *Config) EnsureNodeKeys() error {
 	for i := range c.Companions {
 		if c.Companions[i].PrivateKey != "" {
@@ -78,6 +78,18 @@ func (c *Config) EnsureNodeKeys() error {
 		}
 		c.Repeater.PrivateKey = seed
 		slog.Info("generated repeater identity", "repeater", c.Repeater.Name)
+	}
+	for i := range c.Rooms {
+		r := &c.Rooms[i]
+		if r.PrivateKey != "" {
+			continue
+		}
+		seed, err := GenerateSeedHex()
+		if err != nil {
+			return fmt.Errorf("room %q: %w", r.Name, err)
+		}
+		r.PrivateKey = seed
+		slog.Info("generated room identity", "room", r.Name)
 	}
 	return nil
 }

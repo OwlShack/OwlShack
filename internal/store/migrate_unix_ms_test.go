@@ -121,8 +121,18 @@ func TestTimeColumnsHoldUnixMS(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	room := mkRoom(t, st, "r", 32)
+	if err := st.RoomMembers.Upsert(ctx, &RoomMember{RoomID: room.ID, PubKey: key32(1), LastSeen: at}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RoomPosts.Insert(ctx, &RoomPost{RoomID: room.ID, Author: key32(1), PostTimestamp: 1, ReceivedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, c := range []struct{ table, col string }{
 		{"packets", "received_at"},
+		{"room_members", "last_seen"},
+		{"room_posts", "received_at"},
 		{"discovered_peers", "last_seen"},
 		{"companion_contacts", "last_seen"},
 		{"companion_contacts", "added_at"},

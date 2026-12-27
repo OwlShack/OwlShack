@@ -83,6 +83,13 @@ export function wrapLon(lon: number): number {
   return (((lon + 180) % 360) + 360) % 360 - 180;
 }
 
+// Leaflet puts a string tooltip in as HTML, and names come off the radio, so they go in as text.
+export function textNode(text: string): HTMLElement {
+  const el = document.createElement("span");
+  el.textContent = text;
+  return el;
+}
+
 // Leaflet makes every marker a keyboard button but names only an image one, so a divIcon marker is named here once it is on the map.
 export function labelMarker<T extends L.Marker>(marker: T, label: string): T {
   marker.getElement()?.setAttribute("aria-label", label);

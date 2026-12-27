@@ -46,6 +46,14 @@
       "hint": "format the file system (serial only)"
     },
     {
+      "command": "eth.status",
+      "hint": "show the Ethernet connection and IP address (Ethernet builds)",
+      "roles": [
+        "repeater",
+        "room"
+      ]
+    },
+    {
       "command": "get ",
       "hint": "read a config value: get <key>",
       "roles": [
@@ -61,39 +69,219 @@
     },
     {
       "command": "gps",
-      "hint": "show GPS state, fix and sat count"
+      "hint": "show GPS state, last fix and mode",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
     },
     {
       "command": "gps advert none",
-      "hint": "do not include location in adverts"
+      "hint": "leave location out of adverts (GPS builds; 1.19+ has set advert.loc)"
     },
     {
       "command": "gps advert prefs",
-      "hint": "advertise stored prefs lat/lon"
+      "hint": "advertise the saved lat/lon (GPS builds; 1.19+ has set advert.loc)"
     },
     {
       "command": "gps advert share",
-      "hint": "advertise current GPS location"
+      "hint": "advertise the GPS position (GPS builds; 1.19+ has set advert.loc)"
     },
     {
       "command": "gps diag",
-      "hint": "GPS diagnostics: enabled, fix, sats, NMEA counters (1.18+, GPS builds only)"
+      "hint": "GPS diagnostics (GPS builds, 1.18+)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps fence",
+      "hint": "show the GPS guard fence, metres (1.19+, guard builds only)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps fence ",
+      "hint": "GPS guard fence around the saved position, metres (0=off) (1.19+, guard builds only)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps firstfix",
+      "hint": "show the first fix timeout (1.19+)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps firstfix ",
+      "hint": "first fix timeout: 0 no limit, or e.g. 30m, up to 1d (1.19+)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps fix",
+      "hint": "show the last GPS fix and its position (1.19+)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps fix_stats",
+      "hint": "time to first fix, and fixes or misses in a row (1.19+)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps guard",
+      "hint": "GPS spoofing guard status (1.19+, guard builds only)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps guard accept",
+      "hint": "accept the GPS time the guard is alerting on (1.19+, guard builds only)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps guard off",
+      "hint": "turn the GPS spoofing guard off (1.19+, guard builds only)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps guard on",
+      "hint": "turn the GPS spoofing guard on (1.19+, guard builds only)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
     },
     {
       "command": "gps off",
-      "hint": "disable GPS module"
+      "hint": "turn GPS off",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
     },
     {
       "command": "gps on",
-      "hint": "enable GPS module"
+      "hint": "turn GPS on",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps once",
+      "hint": "get one GPS fix now (1.19+; older firmware turns GPS on)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps once -s",
+      "hint": "get one GPS fix now and sync the clock (1.19+)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps period",
+      "hint": "show the GPS acquisition period (1.19+)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps period ",
+      "hint": "GPS acquisition period: 0 continuous, or e.g. 90s, 30m, 6h, 1d (1.19+)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
+    },
+    {
+      "command": "gps ref",
+      "hint": "show the GPS guard reference position (1.19+, guard builds only)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
     },
     {
       "command": "gps setloc",
-      "hint": "snap node lat/lon to current GPS fix"
+      "hint": "save the current GPS position as lat/lon"
     },
     {
       "command": "gps sync",
-      "hint": "sync clock from GPS"
+      "hint": "sync clock from GPS",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
     },
     {
       "command": "io",
@@ -141,7 +329,7 @@
     },
     {
       "command": "password ",
-      "hint": "change admin password"
+      "hint": "change admin password (max 15 chars; 1.19+: must differ from guest and ro)"
     },
     {
       "command": "power",
@@ -318,11 +506,21 @@
   "configKeys": [
     {
       "key": "adc.multiplier",
-      "hint": "battery ADC multiplier (0=board default)"
+      "hint": "battery ADC multiplier, 0-10 (0=board default; companions 1.19+)",
+      "roles": [
+        "repeater",
+        "sensor",
+        "room",
+        "companion"
+      ]
     },
     {
       "key": "advert.interval",
       "hint": "direct advert interval — minutes (60-240, 0=off; stored in 2-min steps)"
+    },
+    {
+      "key": "advert.loc",
+      "hint": "location in adverts: none, share (GPS) or prefs (saved lat/lon) (1.19+)"
     },
     {
       "key": "af",
@@ -349,6 +547,13 @@
       "hint": "allow read-only mode (on/off)",
       "roles": [
         "room"
+      ]
+    },
+    {
+      "key": "ble.name",
+      "hint": "Bluetooth name, set with nothing after it for the default; reboot to apply (1.19+)",
+      "roles": [
+        "companion"
       ]
     },
     {
@@ -402,6 +607,13 @@
       "hint": "bridge build (none/rs232/espnow, read-only)",
       "roles": [
         "repeater"
+      ]
+    },
+    {
+      "key": "buzzer",
+      "hint": "buzzer on/off (boards with one, 1.19+)",
+      "roles": [
+        "companion"
       ]
     },
     {
@@ -474,10 +686,11 @@
     },
     {
       "key": "guest.password",
-      "hint": "guest login password",
+      "hint": "guest login password (max 15 chars; sensors 1.19+, blank turns it off there)",
       "roles": [
         "repeater",
-        "room"
+        "room",
+        "sensor"
       ]
     },
     {
@@ -615,6 +828,14 @@
       "hint": "packet forwarding (on/off)"
     },
     {
+      "key": "ro.password",
+      "hint": "read-only login password, blank turns it off (1.19+; max 15 chars)",
+      "roles": [
+        "repeater",
+        "sensor"
+      ]
+    },
+    {
       "key": "role",
       "hint": "device role (read-only)"
     },
@@ -650,7 +871,77 @@
     },
     {
       "key": "tz.offset",
-      "hint": "time zone offset in hours, -12 to +14",
+      "hint": "time zone offset in hours, -12 to +14, quarter hours from 1.19 (e.g. 5.75)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.auto_off_blank",
+      "hint": "blank an e-ink screen when it turns off, 1 or 0 (screen builds)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.auto_off_delay",
+      "hint": "screen off after this many seconds, 0 = never (screen builds)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.auto_off_keep_msgs",
+      "hint": "keep the message preview on a blanked screen, 1 or 0 (screen builds)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.backlight_delay",
+      "hint": "backlight timeout in seconds: 0 no timeout, -1 always on, -2 always off (screen builds)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.backlight_on_keys",
+      "hint": "light the backlight on a key press, 1 or 0 (screen builds)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.backlight_on_msgs",
+      "hint": "light the backlight on a new message, 1 or 0 (screen builds)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.gps_action",
+      "hint": "what the GPS key does: toggle or once (screen builds)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.max_partial",
+      "hint": "e-ink partial refreshes before a full one (screen builds)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.nd_name",
+      "hint": "show names on the discovery screen, 1 or 0 (screen builds)",
+      "roles": [
+        "companion"
+      ]
+    },
+    {
+      "key": "ui.show_clock",
+      "hint": "show the clock, 1 or 0 (screen builds)",
       "roles": [
         "companion"
       ]

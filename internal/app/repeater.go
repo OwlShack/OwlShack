@@ -10,6 +10,7 @@ import (
 	"github.com/OwlShack/OwlShack/internal/config"
 	"github.com/OwlShack/OwlShack/internal/modem"
 	"github.com/OwlShack/OwlShack/internal/node/repeater"
+	"github.com/OwlShack/OwlShack/internal/node/server"
 	"github.com/OwlShack/OwlShack/internal/store"
 	"github.com/OwlShack/meshcore-go/node"
 )
@@ -84,13 +85,13 @@ func onlyRegionsDiffer(a, b *config.RepeaterConfig) bool {
 }
 
 // boardStats maps a nil provider to nil, leaving noise floor and battery at 0; the modem's liveness probe keeps the cache current.
-func boardStats(stats modem.StatsProvider) func() repeater.DeviceStats {
+func boardStats(stats modem.StatsProvider) func() server.DeviceStats {
 	if stats == nil {
 		return nil
 	}
-	return func() repeater.DeviceStats {
+	return func() server.DeviceStats {
 		ds := stats.CachedStats()
-		return repeater.DeviceStats{
+		return server.DeviceStats{
 			NoiseFloor:     ds.NoiseFloor,
 			HaveNoiseFloor: ds.HaveNoiseFloor,
 			BatteryMV:      ds.BatteryMV,

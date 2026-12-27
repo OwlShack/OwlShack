@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -20,6 +21,42 @@ func (s *Server) repeaterOps(name string) (*RepeaterOps, bool) {
 	return b.Repeater(name)
 }
 
+// loginBody is a typed password or, with useSaved, the one saved on the contact, which the page is never sent.
+type loginBody struct {
+	Password string `json:"password"`
+	UseSaved bool   `json:"useSaved"`
+}
+
+// loginPassword answers the request itself, returning false, when there is no password to use.
+func (s *Server) loginPassword(w http.ResponseWriter, r *http.Request, body loginBody, saved func(store.ContactMetadata) string) (string, bool) {
+	if !body.UseSaved {
+		return body.Password, true
+	}
+	if body.Password != "" {
+		writeError(w, http.StatusBadRequest, "send a password or useSaved, not both")
+		return "", false
+	}
+	cid, ok := s.companionID(r.Context(), w, r.PathValue("name"))
+	if !ok {
+		return "", false
+	}
+	pubkey, err := hex.DecodeString(r.PathValue("pubkey"))
+	if err != nil || len(pubkey) == 0 {
+		writeError(w, http.StatusBadRequest, "invalid pubkey hex")
+		return "", false
+	}
+	c, err := s.store.Contacts.Get(r.Context(), cid, pubkey)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		s.serverError(w, "failed to read the saved password", err)
+		return "", false
+	}
+	if err != nil || saved(c.Metadata) == "" {
+		writeError(w, http.StatusUnprocessableEntity, "no password is saved for this node; enter one")
+		return "", false
+	}
+	return saved(c.Metadata), true
+}
+
 func (s *Server) handleRepeaterLogin(w http.ResponseWriter, r *http.Request) {
 	ops, ok := s.repeaterOps(r.PathValue("name"))
 	if !ok {
@@ -27,15 +64,17 @@ func (s *Server) handleRepeaterLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body struct {
-		Password string `json:"password"`
-	}
+	var body loginBody
 	if err := readJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
-	result, err := ops.Login(r.PathValue("pubkey"), body.Password)
+	password, ok := s.loginPassword(w, r, body, func(m store.ContactMetadata) string { return m.RepeaterPassword })
+	if !ok {
+		return
+	}
+	result, err := ops.Login(r.PathValue("pubkey"), password)
 	if err != nil {
 		s.writeOpError(w, "repeater login", err)
 		return
@@ -58,7 +97,7 @@ func (s *Server) handleRoomLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Password  string `json:"password"`
+		loginBody
 		SyncSince *int64 `json:"syncSince"`
 	}
 	if err := readJSON(r, &body); err != nil {
@@ -66,6 +105,10 @@ func (s *Server) handleRoomLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	password, ok := s.loginPassword(w, r, body.loginBody, func(m store.ContactMetadata) string { return m.RoomPassword })
+	if !ok {
+		return
+	}
 	pubkey := r.PathValue("pubkey")
 	var syncSince uint32
 	if body.SyncSince != nil {
@@ -78,7 +121,7 @@ func (s *Server) handleRoomLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	result, err := ops.RoomLogin(pubkey, body.Password, syncSince)
+	result, err := ops.RoomLogin(pubkey, password, syncSince)
 	if err != nil {
 		s.writeOpError(w, "room login", err)
 		return

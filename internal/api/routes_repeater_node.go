@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+
+	"github.com/OwlShack/OwlShack/internal/store"
 )
 
 // Routes for the repeater we run, distinct from /api/companions/{name}/repeaters/* which drive remote ones.
@@ -34,9 +36,15 @@ type repeaterDTO struct {
 	FloodScope          string              `json:"floodScope"`
 	AdminPasswordSet    bool                `json:"adminPasswordSet"`
 	GuestPasswordSet    bool                `json:"guestPasswordSet"`
+	ReadOnlyPasswordSet bool                `json:"readOnlyPasswordSet"`
+	PasswordsMatch      bool                `json:"passwordsMatch"` // two of them are the same, from before saves refused it
 	OwnerInfo           string              `json:"ownerInfo"`
 	Regions             []repeaterRegionDTO `json:"regions"`
 	HomeRegion          string              `json:"homeRegion"` // "*" when none is set, as the firmware reports it
+
+	// OwlShack only: neighbouring repeaters whose relays shape ours.
+	RelayPeers []store.RepeaterRelayPeer `json:"relayPeers"`
+	DedupeHold *float64                  `json:"dedupeHold"`
 }
 
 type repeaterRegionDTO struct {
@@ -89,9 +97,13 @@ func (s *Server) handleGetRepeater(w http.ResponseWriter, r *http.Request) {
 		FloodScope:          rep.FloodScope,
 		AdminPasswordSet:    rep.AdminPassword != "",
 		GuestPasswordSet:    rep.GuestPassword != "",
+		ReadOnlyPasswordSet: rep.ReadOnlyPassword != "",
+		PasswordsMatch:      rep.PasswordsMatch(),
 		OwnerInfo:           rep.OwnerInfo,
 		Regions:             regions,
 		HomeRegion:          cmp.Or(rep.HomeRegion, "*"),
+		RelayPeers:          rep.RelayPeers,
+		DedupeHold:          rep.DedupeHold,
 	})
 }
 

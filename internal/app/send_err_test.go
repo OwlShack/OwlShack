@@ -9,6 +9,7 @@ import (
 	"github.com/OwlShack/meshcore-go/node"
 
 	"github.com/OwlShack/OwlShack/internal/api"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 	"github.com/OwlShack/OwlShack/internal/node/companion"
 )
 
@@ -20,6 +21,7 @@ func TestSendErr_Statuses(t *testing.T) {
 	}{
 		{fmt.Errorf("x: %w", node.ErrTxQueueFull), http.StatusServiceUnavailable},
 		{fmt.Errorf("x: %w", node.ErrTextTooLong), http.StatusUnprocessableEntity},
+		{fmt.Errorf("x: %w", meshtext.ErrInvalidText), http.StatusUnprocessableEntity},
 		{fmt.Errorf("x: %w", companion.ErrUnknownChannel), http.StatusNotFound},
 	} {
 		var serr *api.StatusError

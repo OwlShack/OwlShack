@@ -75,6 +75,7 @@ type configRows struct {
 	channels   []store.CompanionChannel // across all companions
 	triggers   []store.Trigger          // across all companions, with ChannelIDs
 	repeater   *store.Repeater          // the single repeater node, or nil
+	rooms      []store.Room
 }
 
 func loadConfigRows(ctx context.Context, st *store.Store) (*configRows, error) {
@@ -109,7 +110,11 @@ func loadConfigRows(ctx context.Context, st *store.Store) (*configRows, error) {
 		}
 		rep = nil // no repeater configured
 	}
-	return &configRows{settings: s, mqtt: mq, brokers: brokers, companions: comps, channels: chans, triggers: trigs, repeater: rep}, nil
+	rooms, err := st.Rooms.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading rooms: %w", err)
+	}
+	return &configRows{settings: s, mqtt: mq, brokers: brokers, companions: comps, channels: chans, triggers: trigs, repeater: rep, rooms: rooms}, nil
 }
 
 // assembleFromRows is pure, so the write path can validate a proposed edit before persisting it.
@@ -137,6 +142,9 @@ func assembleFromRows(rows *configRows) *config.Config {
 		SetupComplete:       boolPtr(s.SetupComplete),
 		FloodRegions:        floodRegionsToConfig(s.FloodRegions),
 		FloodScope:          config.FloodScope(s.FloodScope),
+		KissTuning:          config.KissTuning(s.KissTuning),
+		AllowedHosts:        s.AllowedHosts,
+		EmbedSites:          s.EmbedSites,
 	}
 
 	chansByComp := make(map[int64][]store.CompanionChannel)
@@ -236,11 +244,18 @@ func assembleFromRows(rows *configRows) *config.Config {
 			HomeRegion:          r.HomeRegion,
 			AdminPassword:       r.AdminPassword,
 			GuestPassword:       r.GuestPassword,
+			ReadOnlyPassword:    r.ReadOnlyPassword,
 			OwnerInfo:           r.OwnerInfo,
+			DedupeHold:          r.DedupeHold,
 		}
-		for _, rg := range r.Regions {
-			cfg.Repeater.Regions = append(cfg.Repeater.Regions, config.RepeaterRegion{Name: rg.Name, Parent: rg.Parent, DenyFlood: rg.DenyFlood})
+		cfg.Repeater.Regions = regionsToConfig(r.Regions)
+		for _, p := range r.RelayPeers {
+			cfg.Repeater.RelayPeers = append(cfg.Repeater.RelayPeers, config.RelayPeer{PubKey: p.PubKey, Mode: p.Mode})
 		}
+	}
+
+	for _, r := range rows.rooms {
+		cfg.Rooms = append(cfg.Rooms, roomToConfig(r))
 	}
 
 	if hasMqttConfig(rows.mqtt, rows.brokers) {
@@ -335,6 +350,9 @@ func writeConfigToTables(ctx context.Context, st *store.Store, cfg *config.Confi
 		SetupComplete:       cfg.SetupComplete != nil && *cfg.SetupComplete,
 		FloodRegions:        floodRegionsToStore(cfg.FloodRegions),
 		FloodScope:          string(cfg.FloodScope),
+		KissTuning:          store.KissTuning(cfg.KissTuning),
+		AllowedHosts:        cfg.AllowedHosts,
+		EmbedSites:          cfg.EmbedSites,
 	}); err != nil {
 		return err
 	}
@@ -400,6 +418,10 @@ func writeConfigToTables(ctx context.Context, st *store.Store, cfg *config.Confi
 		return err
 	}
 
+	if err := writeRooms(ctx, st, cfg.Rooms); err != nil {
+		return err
+	}
+
 	return writeMqtt(ctx, st, cfg, nameToID)
 }
 
@@ -410,9 +432,9 @@ func writeRepeater(ctx context.Context, st *store.Store, cfg *config.Config) err
 	}
 	r := cfg.Repeater
 	pub, _ := config.PubKeyHexFromSeed(r.PrivateKey)
-	var regions []store.RepeaterRegion
-	for _, rg := range r.Regions {
-		regions = append(regions, store.RepeaterRegion{Name: rg.Name, Parent: rg.Parent, DenyFlood: rg.DenyFlood})
+	var peers []store.RepeaterRelayPeer
+	for _, p := range r.RelayPeers {
+		peers = append(peers, store.RepeaterRelayPeer{PubKey: p.PubKey, Mode: p.Mode})
 	}
 	return st.Repeater.Set(ctx, &store.Repeater{
 		Name:                r.Name,
@@ -436,8 +458,11 @@ func writeRepeater(ctx context.Context, st *store.Store, cfg *config.Config) err
 		HomeRegion:          r.HomeRegion,
 		AdminPassword:       r.AdminPassword,
 		GuestPassword:       r.GuestPassword,
+		ReadOnlyPassword:    r.ReadOnlyPassword,
 		OwnerInfo:           r.OwnerInfo,
-		Regions:             regions,
+		Regions:             regionsToStore(r.Regions),
+		RelayPeers:          peers,
+		DedupeHold:          r.DedupeHold,
 	})
 }
 
@@ -614,7 +639,7 @@ func initConfigTables(ctx context.Context, st *store.Store) (*config.Config, err
 
 	// No tables, no blob: import a default-named file or bootstrap a default.
 	if path := config.FindDefaultConfig(); path != "" {
-		return importConfigFile(ctx, st, path)
+		return importConfigFile(ctx, st, path, false)
 	}
 	def := config.DefaultConfig()
 	if err := persistToTables(ctx, st, &def); err != nil {

@@ -1,6 +1,13 @@
 package repeater
 
-import meshcore "github.com/OwlShack/meshcore-go"
+import (
+	"bytes"
+	"encoding/hex"
+
+	meshcore "github.com/OwlShack/meshcore-go"
+
+	"github.com/OwlShack/OwlShack/internal/config"
+)
 
 // Firmware max_loop_* tables indexed by path hash size; value N means drop once our own hash appears >= N times.
 var (
@@ -21,28 +28,34 @@ func (r *Repeater) allowForward(pkt *meshcore.Packet) bool {
 		if hops >= r.cfg.FloodMaxOr() {
 			return false
 		}
-		if pkt.RouteType() == meshcore.RouteTypeFlood && hops >= r.cfg.FloodMaxUnscopedOr() {
+		unscoped := pkt.RouteType() == meshcore.RouteTypeFlood || pkt.TransportCode1 == 0
+		if unscoped && hops >= r.cfg.FloodMaxUnscopedOr() {
 			return false
 		}
 		if pkt.PayloadType() == meshcore.PayloadTypeAdvert && hops >= r.cfg.FloodMaxAdvertOr() {
 			return false
 		}
 		// Firmware recv_pkt_region: an unknown transport code, or a plain flood "*" denies, is not relayed.
-		if r.node.Regions().FindFloodMatch(pkt) == nil {
+		if r.Node().Regions().FindFloodMatch(pkt) == nil {
 			return false
 		}
 
 		if r.isLooped(pkt) {
 			return false
 		}
+
+		// A relay peer already put this copy on air from beside us.
+		if _, peer := r.lastHopPeer(pkt); peer {
+			return false
+		}
+		if r.hasDedupe && !r.fromDedupePeer(pkt) {
+			r.backupRelays.Add(1)
+		}
 	}
 
-	// Wire size ~ header + pathLen byte + path + payload.
-	if r.airtime != nil {
-		r.txAirtimeMs.Add(uint64(r.airtime(2 + len(pkt.Path) + len(pkt.Payload))))
-	}
+	r.CountTxAirtime(pkt)
 	r.fwdCount.Add(1)
-	r.countTx(pkt.IsRouteFlood())
+	r.CountTx(pkt.IsRouteFlood())
 	return true
 }
 
@@ -63,6 +76,59 @@ func loopThreshold(level string, hashSize int) int {
 	}
 }
 
+// relayPeer is a config.RelayPeer decoded once for the packet path.
+type relayPeer struct {
+	pub    [32]byte
+	dedupe bool
+}
+
+// parseRelayPeers skips a key that doesn't decode; Validate refuses those, so only a hand-built config has one.
+func parseRelayPeers(peers []config.RelayPeer) (out []relayPeer, hasDedupe bool) {
+	for _, p := range peers {
+		b, err := hex.DecodeString(p.PubKey)
+		if err != nil || len(b) != 32 {
+			continue
+		}
+		rp := relayPeer{dedupe: p.Mode == config.RelayPeerDedupe}
+		copy(rp.pub[:], b)
+		out = append(out, rp)
+		hasDedupe = hasDedupe || rp.dedupe
+	}
+	return out, hasDedupe
+}
+
+// lastHopPeer matches a flood's last relayer against the relay peers; a hash can match more than one, and dedupe wins.
+func (r *Repeater) lastHopPeer(pkt *meshcore.Packet) (dedupe, found bool) {
+	if len(r.relayPeers) == 0 || !pkt.IsRouteFlood() {
+		return false, false
+	}
+	hashes := pkt.PathHashes()
+	if len(hashes) == 0 {
+		return false, false
+	}
+	h := hashes[len(hashes)-1]
+	for _, p := range r.relayPeers {
+		if bytes.Equal(h, p.pub[:len(h)]) {
+			found = true
+			dedupe = dedupe || p.dedupe
+		}
+	}
+	return dedupe, found
+}
+
+// fromDedupePeer reports an advert a dedupe peer sent itself, which it could never have relayed.
+func (r *Repeater) fromDedupePeer(pkt *meshcore.Packet) bool {
+	if pkt.PayloadType() != meshcore.PayloadTypeAdvert || len(pkt.Payload) < meshcore.PubKeySize {
+		return false
+	}
+	for _, p := range r.relayPeers {
+		if p.dedupe && bytes.Equal(pkt.Payload[:meshcore.PubKeySize], p.pub[:]) {
+			return true
+		}
+	}
+	return false
+}
+
 // isLooped ports MyMesh::isLooped.
 func (r *Repeater) isLooped(pkt *meshcore.Packet) bool {
 	threshold := loopThreshold(r.cfg.LoopDetectOr(), int(pkt.PathHashSize()))
@@ -70,7 +136,7 @@ func (r *Repeater) isLooped(pkt *meshcore.Packet) bool {
 		return false
 	}
 
-	id := r.node.Identity()
+	id := r.Node().Identity()
 	n := 0
 	for _, h := range pkt.PathHashes() {
 		if id.IsHashMatch(h) {

@@ -472,9 +472,10 @@ func (c *Companion) registerPacketHandlers() {
 			return
 		}
 
+		// Dropped before the ACK, as in BaseChatMesh::onPeerDataRecv: text the firmware won't take is neither stored nor answered.
 		dm, err := meshcore.ParseTextPlaintext(plaintext)
 		if err != nil {
-			c.log.Debug("DM plaintext too short", "error", err)
+			c.log.Debug("dropping unreadable DM", "error", err)
 			return
 		}
 		text := string(dm.Text)
@@ -489,6 +490,10 @@ func (c *Companion) registerPacketHandlers() {
 			}
 			return
 		case meshcore.TxtTypeSignedPlain:
+			if !c.takesPostsFrom(senderPubKeyHex, senderIsContact) {
+				c.log.Debug("room post from a node we haven't joined ignored", "from", senderPubKeyHex[:12])
+				return
+			}
 			c.handleRoomPush(pkt, senderPubKey, senderPubKeyHex, sharedSecret, plaintext, dm)
 			return
 		case meshcore.TxtTypePlain:
@@ -903,4 +908,9 @@ func (c *Companion) handleAdvert(pkt *meshcore.Packet) {
 			})
 		}
 	})
+}
+
+// takesPostsFrom is the firmware's rule that room posts come from contacts; a room joined without being saved counts here too.
+func (c *Companion) takesPostsFrom(pubkeyHex string, isContact bool) bool {
+	return isContact || c.repeaters.Session(pubkeyHex) != nil
 }

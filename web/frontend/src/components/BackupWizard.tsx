@@ -40,6 +40,7 @@ type Options = {
   triggers: boolean;
   mqtt: boolean;
   repeater: boolean;
+  rooms: boolean;
   peers: boolean;
   messageDays: number;
   packetDays: number;
@@ -53,6 +54,7 @@ const DEFAULTS: Options = {
   triggers: true,
   mqtt: true,
   repeater: true,
+  rooms: true,
   peers: false,
   messageDays: 0,
   packetDays: 0,
@@ -63,7 +65,9 @@ const DEFAULTS: Options = {
 type Estimate = {
   companions: number;
   contacts: number;
+  rooms: number;
   messages: number;
+  roomPosts: number;
   packets: number;
   peers: number;
   metrics: number;
@@ -333,6 +337,12 @@ export function BackupWizard({
                 checked={opts.repeater}
                 onChange={(v) => set("repeater", v)}
               />
+              <Toggle
+                label="Rooms"
+                hint="The rooms this node hosts, with their settings and members. Their posts are part of the chat history, on the next page."
+                checked={opts.rooms}
+                onChange={(v) => set("rooms", v)}
+              />
             </div>
           </div>
         )}
@@ -349,7 +359,11 @@ export function BackupWizard({
                 value={String(opts.messageDays)}
                 options={WINDOWS}
                 onChange={(v) => set("messageDays", Number(v))}
-                hint="Messages in your channels and DMs."
+                hint={
+                  opts.rooms
+                    ? "Messages in your channels and DMs, and posts in the rooms you host."
+                    : "Messages in your channels and DMs."
+                }
               />
               <SelectField
                 label="Packet log"
@@ -413,11 +427,13 @@ export function BackupWizard({
         {step === "review" && (
           <div className="space-y-4">
             <span className="label-overline">This backup will contain</span>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-px bg-border border border-border">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-border border border-border">
               {[
                 ["Companions", est?.companions],
                 ["Contacts", est?.contacts],
+                ["Rooms", est?.rooms],
                 ["Messages", est?.messages],
+                ["Room posts", est?.roomPosts],
                 ["Packets", est?.packets],
                 ["Peers", est?.peers],
                 ["Readings", est?.metrics],

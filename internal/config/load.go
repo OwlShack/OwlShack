@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -9,10 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	meshcore "github.com/OwlShack/meshcore-go"
 	"github.com/OwlShack/meshcore-go/hardware/openhop"
 	"github.com/pelletier/go-toml/v2"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 var defaultConfigNames = []string{
@@ -129,6 +129,16 @@ func (c *Config) Validate() error {
 	}
 	if c.Connection != nil && OpenhopSerial(*c.Connection) && c.BaudRate != nil && *c.BaudRate != openhop.DefaultBaudRate {
 		return fmt.Errorf("baudRate must be %d for an openHop modem over serial: its firmware runs at no other rate", openhop.DefaultBaudRate)
+	}
+
+	if err := c.KissTuning.Validate(); err != nil {
+		return err
+	}
+	if err := validateAllowedHosts(c.AllowedHosts); err != nil {
+		return err
+	}
+	if err := validateEmbedSites(c.EmbedSites); err != nil {
+		return err
 	}
 
 	if c.Freq != nil && (*c.Freq < 100 || *c.Freq > 1000) {
@@ -290,24 +300,8 @@ func (c *Config) Validate() error {
 		if r.FloodMaxUnscoped != nil && (*r.FloodMaxUnscoped < 0 || *r.FloodMaxUnscoped > 64) {
 			return fmt.Errorf("repeater %q: floodMaxUnscoped must be between 0 and 64", r.Name)
 		}
-		if err := r.FloodScope.Validate(false); err != nil {
-			return fmt.Errorf("repeater %q floodScope: %w", r.Name, err)
-		}
-		// Firmware default_scope is one of its own regions.
-		if _, ok := r.FloodScope.RegionName(); ok && !slices.ContainsFunc(r.Regions, func(rg RepeaterRegion) bool { return r.FloodScope.NamesRegion(rg.Name) }) {
-			return fmt.Errorf("repeater %q: floodScope %q is not one of its regions", r.Name, r.FloodScope)
-		}
-		if r.HomeRegion != "" {
-			found := false
-			for _, rg := range r.Regions {
-				if rg.Name == r.HomeRegion {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return fmt.Errorf("repeater %q: homeRegion %q is not a configured region", r.Name, r.HomeRegion)
-			}
+		if err := validateServerRegions(fmt.Sprintf("repeater %q", r.Name), r.Regions, r.HomeRegion, r.FloodScope); err != nil {
+			return err
 		}
 		if v := r.PathHashSize; v != nil && (*v < MinPathHashSize || *v > MaxPathHashSize) {
 			return fmt.Errorf("repeater %q: pathHashSize must be %d-%d bytes", r.Name, MinPathHashSize, MaxPathHashSize)
@@ -324,31 +318,30 @@ func (c *Config) Validate() error {
 		if v := r.MultiAcks; v != nil && (*v < 0 || *v > 255) {
 			return fmt.Errorf("repeater %q: multiAcks must be 0-255", r.Name)
 		}
-		if v := r.AdvertInterval; v != nil && *v != 0 && (*v < MinAdvertIntervalSecs || *v > MaxAdvertIntervalSecs) {
-			return fmt.Errorf("repeater %q: advertInterval must be 0 (off) or %d-%d seconds (%d-%d minutes)",
-				r.Name, MinAdvertIntervalSecs, MaxAdvertIntervalSecs, MinAdvertIntervalSecs/60, MaxAdvertIntervalSecs/60)
+		if v := r.DedupeHold; v != nil && !(*v >= MinDedupeHold && *v <= MaxDedupeHold) {
+			return fmt.Errorf("repeater %q: dedupeHold must be %g-%g airtimes", r.Name, MinDedupeHold, MaxDedupeHold)
 		}
-		if v := r.FloodAdvertInterval; v != nil && *v != 0 && (*v < MinFloodAdvertIntervalSecs || *v > MaxFloodAdvertIntervalSecs) {
-			return fmt.Errorf("repeater %q: floodAdvertInterval must be 0 (off) or %d-%d seconds (%d-%d hours)",
-				r.Name, MinFloodAdvertIntervalSecs, MaxFloodAdvertIntervalSecs, MinFloodAdvertIntervalSecs/3600, MaxFloodAdvertIntervalSecs/3600)
-		}
-		if n := len(r.Regions) - countWildcard(r.Regions); n > meshcore.MaxRegions {
-			return fmt.Errorf("repeater %q: at most %d regions besides \"*\"", r.Name, meshcore.MaxRegions)
-		}
-		seenRegion := make(map[string]bool, len(r.Regions))
-		for i, rg := range r.Regions {
-			if err := validateRegionName(rg.Name); err != nil {
-				return fmt.Errorf("repeater %q region[%d]: %w", r.Name, i, err)
+		seenPeer := make(map[string]bool, len(r.RelayPeers))
+		for i, p := range r.RelayPeers {
+			if b, err := hex.DecodeString(p.PubKey); err != nil || len(b) != 32 {
+				return fmt.Errorf("repeater %q relayPeer[%d]: pubkey must be 64 hex characters", r.Name, i)
 			}
-			key := strings.TrimPrefix(rg.Name, "#") // the firmware's findByName ignores the "#"
-			if seenRegion[key] {
-				return fmt.Errorf("repeater %q: duplicate region %q", r.Name, rg.Name)
+			if p.Mode != RelayPeerIgnore && p.Mode != RelayPeerDedupe {
+				return fmt.Errorf("repeater %q relayPeer[%d]: mode must be %q or %q", r.Name, i, RelayPeerIgnore, RelayPeerDedupe)
 			}
-			seenRegion[key] = true
+			key := strings.ToLower(p.PubKey)
+			if seenPeer[key] {
+				return fmt.Errorf("repeater %q: relay peer %s… is listed twice", r.Name, key[:8])
+			}
+			seenPeer[key] = true
 		}
-		if err := validateRegionParents(r.Regions); err != nil {
-			return fmt.Errorf("repeater %q: %w", r.Name, err)
+		if err := validateAdvertIntervals(fmt.Sprintf("repeater %q", r.Name), r.AdvertInterval, r.FloodAdvertInterval); err != nil {
+			return err
 		}
+	}
+
+	if err := c.validateRooms(); err != nil {
+		return err
 	}
 
 	if c.MapProvider != nil && !slices.Contains(MapProviders, *c.MapProvider) {
@@ -402,6 +395,8 @@ func (c *Config) Validate() error {
 // ModemSettingsChanged reports whether a reload altered a field that requires reconnecting the modem.
 func ModemSettingsChanged(old, new_ *Config) bool {
 	return derefStr(old.Connection) != derefStr(new_.Connection) ||
+		derefStr(old.SPIBoard) != derefStr(new_.SPIBoard) ||
+		derefStr(old.ModemToken) != derefStr(new_.ModemToken) ||
 		derefInt(old.BaudRate) != derefInt(new_.BaudRate) ||
 		derefFloat(old.Freq) != derefFloat(new_.Freq) ||
 		derefFloat(old.Bw) != derefFloat(new_.Bw) ||

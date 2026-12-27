@@ -132,7 +132,7 @@ func NewCompanion(cfg config.CompanionConfig, mux *node.RadioMux, st *store.Stor
 		return nil, fmt.Errorf("companion name is required")
 	}
 
-	radio := mux.NewRadio()
+	radio := mux.NewRadio(node.WithSiblingPackets())
 	log := slog.Default().With("component", "companion", "id", cfg.ID, "name", name)
 	opts := append([]node.Option{
 		node.WithMaxPeers(100_000),

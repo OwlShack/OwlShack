@@ -26,8 +26,8 @@ export interface PushRow {
   value: string;
 }
 
-// What a 1.18 sensor can compare, per LPP type: the multiplier and largest raw value it stores, and the bytes it takes. Mirrors the server.
-// Humidity is out because 1.18 misreads it, on/off types because a change of 1 never beats the firmware's strict "> change".
+// What a 1.18 sensor or 1.19 repeater can compare, per LPP type: the multiplier and largest raw value it stores, and the bytes it takes. Mirrors the server.
+// Humidity is out because the firmware misreads it, on/off types because a change of 1 never beats the firmware's strict "> change".
 const RANGE: Record<number, { mult: number; max: number; size: number }> = {
   120: { mult: 1, max: 255, size: 1 },
   2: { mult: 100, max: 32767, size: 2 },
@@ -43,11 +43,13 @@ const RANGE: Record<number, { mult: number; max: number; size: number }> = {
   100: { mult: 1, max: 2 ** 24, size: 4 },
   130: { mult: 1000, max: 2 ** 24, size: 4 },
   131: { mult: 1000, max: 2 ** 24, size: 4 },
+  136: { mult: 1000, max: 2 ** 24, size: 9 }, // metres moved, in the space of a position
 };
+const GPS = 136;
 const TEMPERATURE = 103;
-const DEFAULT_DELTA: Record<number, string> = { [TEMPERATURE]: "0.5", 116: "0.1" };
+const DEFAULT_DELTA: Record<number, string> = { [TEMPERATURE]: "0.5", 116: "0.1", [GPS]: "100" };
 export const MAX_PUSH_READINGS = 3;
-const MAX_PUSH_BYTES = 14; // the sensor's min_deltas buffer
+const MAX_PUSH_BYTES = 14; // the node's min_deltas buffer
 
 // LPP record sizes as written; the firmware's LPPData::getDataSize (LPPDataHelpers.h:68) agrees on all but humidity, which it reads as 2.
 const SIZE: Record<number, number> = {
@@ -88,7 +90,7 @@ export function pushDeltas(rows: PushRow[]): PushDelta[] {
 // The first ticked reading the sensor can't take, in words; the server checks the same.
 export function pushProblem(rows: PushRow[]): string | null {
   const on = rows.filter((r) => r.on);
-  if (on.length === 0) return "Tick at least one reading for the sensor to watch";
+  if (on.length === 0) return "Tick at least one reading to watch";
   for (const r of on) {
     const f = RANGE[r.type];
     if (!f) return `${r.name} can't be watched; untick it`;
@@ -99,22 +101,23 @@ export function pushProblem(rows: PushRow[]): string | null {
 }
 
 // The readings a watch can find, each once (the sensor finds only the first of a channel and type), and every key the sensor sent.
-function watchable(readings: TelemetryReading[], raw: string): { fresh: PushRow[]; sent: Set<string> } {
+function watchable(kind: PushKind, readings: TelemetryReading[], raw: string): { fresh: PushRow[]; sent: Set<string> } {
   const found = findable(raw);
   const seen = new Set<string>();
   const fresh = readings
     .filter((r) => {
       const k = rowKey(r);
-      if (seen.has(k) || !RANGE[r.type] || typeof r.value !== "number" || !found.has(k)) return false;
+      if (seen.has(k) || !RANGE[r.type] || !found.has(k)) return false;
+      if (r.type === GPS ? kind !== "sensor" : typeof r.value !== "number") return false;
       seen.add(k);
       return true;
     })
-    .map((r) => ({ channel: r.channel, type: r.type, name: r.name, unit: r.unit ?? "", on: false, value: DEFAULT_DELTA[r.type] ?? "1" }));
+    .map((r) => ({ channel: r.channel, type: r.type, ...(r.type === GPS ? { name: "Position moved", unit: "m" } : { name: r.name, unit: r.unit ?? "" }), on: false, value: DEFAULT_DELTA[r.type] ?? "1" }));
   return { fresh, sent: new Set(readings.map(rowKey)) };
 }
 
 // Keeps what was ticked, even a reading missing from this reply (a part that didn't start), but not one the sensor sent and can't find;
-// with nothing ticked, ticks temperature first and then the sensor's order.
+// with nothing ticked, ticks temperature first and then the sensor's order. Never a position, which needs newer firmware and the admin password.
 function mergeReadings(rows: PushRow[], fresh: PushRow[], sent: Set<string>): PushRow[] {
   const had = new Map(rows.map((r) => [rowKey(r), r]));
   const next = fresh.map((r) => {
@@ -125,7 +128,7 @@ function mergeReadings(rows: PushRow[], fresh: PushRow[], sent: Set<string>): Pu
   next.push(...rows.filter((r) => r.on && !seen.has(rowKey(r)) && !sent.has(rowKey(r))));
   if (next.some((r) => r.on)) return next;
   const pick: PushRow[] = [];
-  for (const r of [...next.filter((r) => r.type === TEMPERATURE), ...next.filter((r) => r.type !== TEMPERATURE)]) {
+  for (const r of [...next.filter((r) => r.type === TEMPERATURE), ...next.filter((r) => r.type !== TEMPERATURE && r.type !== GPS)]) {
     if (pick.length < MAX_PUSH_READINGS && bytesOf([...pick, { ...r, on: true }]) <= MAX_PUSH_BYTES) pick.push({ ...r, on: true });
   }
   const ticked = new Set(pick.map(rowKey));
@@ -142,11 +145,14 @@ interface PushStatus {
   active: boolean;
   expires?: string;
   scope?: string;
-  refused: boolean;
+  problem: "none" | "noRegion" | "noLocation" | "guestLogin" | "unsupported";
 }
 
-// Push for a monitored firmware 1.18+ sensor: which readings it watches, how much change sends one, and how it is going.
-export function SensorPushSettings({
+export type PushKind = "sensor" | "repeater";
+
+// Push for a monitored 1.18+ sensor or 1.19+ repeater: which readings it watches, how much change sends one, and how it is going.
+export function PushSettings({
+  kind,
   companionRef,
   pubkey,
   push,
@@ -155,6 +161,7 @@ export function SensorPushSettings({
   onRowsChange,
   savedPush,
 }: {
+  kind: PushKind;
   companionRef: string;
   pubkey: string;
   push: boolean;
@@ -173,15 +180,15 @@ export function SensorPushSettings({
       const r = await fetch(`/api/companions/${companion}/contacts/${encodeURIComponent(pubkey)}/telemetry`);
       if (!r.ok) throw new Error(await apiErrorMessage(r));
       const body: { readings: TelemetryReading[]; raw: string } = await r.json();
-      const { fresh, sent } = watchable(body.readings ?? [], body.raw ?? "");
-      if (fresh.length === 0) toast.error("The sensor sent no readings it can watch");
+      const { fresh, sent } = watchable(kind, body.readings ?? [], body.raw ?? "");
+      if (fresh.length === 0) toast.error(`The ${kind} sent no readings it can watch`);
       onRowsChange((prev) => mergeReadings(prev, fresh, sent));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't read the sensor");
+      toast.error(e instanceof Error ? e.message : `Couldn't read the ${kind}`);
     } finally {
       setLoading(false);
     }
-  }, [companion, pubkey, onRowsChange]);
+  }, [kind, companion, pubkey, onRowsChange]);
 
   const loadStatus = useCallback(() => {
     fetch(`/api/companions/${companion}/repeaters/${encodeURIComponent(pubkey)}/subscription`)
@@ -218,8 +225,9 @@ export function SensorPushSettings({
         <div className="space-y-1 min-w-0">
           <span className="font-mono text-xs uppercase tracking-[0.08em] block">Push changes</span>
           <span className="block font-mono text-[10px] text-muted-foreground/60 leading-relaxed">
-            Between polls, the sensor sends its readings within a minute of a ticked one changing by more than your amount
-            since its last push. The sensor needs MeshCore 1.18 or later and a default region, set on its Regions tab.
+            Between polls, the {kind} sends its readings within a minute of a ticked one changing by more than your amount
+            since its last push. It needs MeshCore {kind === "sensor" ? "1.18" : "1.19"} or later, a read-only or admin
+            password, and a default region, set on its Regions tab.
           </span>
         </div>
         <Switch checked={push} onCheckedChange={turn} />
@@ -285,28 +293,37 @@ export function SensorPushSettings({
             </div>
           ) : (
             <p className="font-mono text-[10px] text-muted-foreground/60">
-              {loading ? "Asking the sensor for its readings..." : "Load the sensor's readings to choose which to watch."}
+              {loading ? `Asking the ${kind} for its readings...` : `Load the ${kind}'s readings to choose which to watch.`}
             </p>
           )}
           <p className="font-mono text-[10px] text-muted-foreground/60 leading-relaxed">
-            Only readings the sensor can track are listed: MeshCore 1.18 misreads humidity and loses its place in the
-            readings after it. A sensor has room for three readings, or two when two of them are generic, distance or
-            energy readings.
+            Only readings the {kind} can track are listed: MeshCore misreads humidity and loses its place in the readings
+            after it. There is room for three readings, or two when two of them are generic, distance or energy readings.
+            {rows.some((r) => r.type === GPS)
+              ? " Position moved needs MeshCore 1.19 and the sensor's admin password, and leaves room for only a percentage beside it. Positions come in steps of about 11 m, so a smaller distance pushes when nothing has moved."
+              : ""}
           </p>
         </div>
       )}
 
-      {savedPush && status && <PushStatusLine status={status} />}
+      {savedPush && status && <PushStatusLine kind={kind} status={status} />}
     </div>
   );
 }
 
-function PushStatusLine({ status }: { status: PushStatus }) {
-  if (status.refused) {
+const PUSH_PROBLEM: Record<Exclude<PushStatus["problem"], "none">, (kind: PushKind) => string> = {
+  noRegion: (kind) => `The ${kind} refused to push because it has no default region. Set one on its Regions tab.`,
+  noLocation: (kind) => `The ${kind} refused to push. With its read-only password it won't share its position: save its admin password below, or untick Position moved. If it still refuses, set a default region on its Regions tab.`,
+  guestLogin: (kind) => `Monitoring is logged in to the ${kind} as a guest, which can't ask for pushes. Save its read-only or admin password below.`,
+  unsupported: (kind) => `This ${kind}'s firmware can't push. It needs MeshCore ${kind === "sensor" ? "1.18" : "1.19"} or later.`,
+};
+
+function PushStatusLine({ kind, status }: { kind: PushKind; status: PushStatus }) {
+  if (status.problem !== "none") {
     return (
       <p role="status" className="border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-        The sensor refused to push because it has no default region. Set one on its Regions tab. Until then it is
-        polled as usual, every 6 hours unless you set an interval, and each poll asks again.
+        {PUSH_PROBLEM[status.problem](kind)} Until then it is polled as usual, every 6 hours unless you set an interval, and
+        each poll asks again.
         {status.active && status.expires
           ? ` Its last watch keeps pushing until ${untilText(status.expires)}.`
           : ""}
@@ -323,7 +340,7 @@ function PushStatusLine({ status }: { status: PushStatus }) {
   }
   return (
     <p role="status" className="text-xs text-muted-foreground">
-      Not pushing yet. It starts at the next poll that reaches the sensor.
+      Not pushing yet. It starts at the next poll that reaches the {kind}.
     </p>
   );
 }

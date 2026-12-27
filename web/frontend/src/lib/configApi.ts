@@ -30,6 +30,10 @@ export interface Settings {
   // The regions every picker offers, and the default every "same as" level ends at.
   floodRegions: FloodRegion[];
   floodScope: FloodScope;
+  // Names besides IP addresses and local ones the page may be opened by.
+  allowedHosts: string[];
+  // Other sites that may show the page in a frame.
+  embedSites: string[];
 }
 
 // A name in the Settings region list, under its parent ("*" at the top); the nesting only organises the list.
@@ -227,9 +231,19 @@ export interface ConfigRepeater {
   floodScope: FloodScope;
   adminPasswordSet: boolean;
   guestPasswordSet: boolean;
+  readOnlyPasswordSet: boolean;
+  passwordsMatch: boolean; // two are the same, from before saves refused it
   ownerInfo: string;
   regions: RepeaterRegion[];
   homeRegion: string; // "*" when none is set
+  relayPeers: RelayPeer[];
+  dedupeHold: number | null;
+}
+
+// A neighbouring repeater whose relays shape ours: we never relay its copies, and for a dedupe peer we hold every other copy and relay only what it misses.
+export interface RelayPeer {
+  pubkey: string;
+  mode: "ignore" | "dedupe";
 }
 
 // A transport scope the repeater relays; its key derives from the name as SHA256(name)[:16].
@@ -263,6 +277,7 @@ export interface RepeaterNodeStats {
   directRx: number;
   floodDups: number;
   directDups: number;
+  backupRelays?: number; // only with a dedupe peer set
 }
 
 export interface RepeaterNodeNeighbor {
@@ -278,6 +293,7 @@ export interface RepeaterAclEntry {
   name: string;
   permission: number; // 0=guest 1=read-only 2=read-write 3=admin
   lastSeen: number; // unix seconds
+  saved: boolean; // false is forgotten at a restart
 }
 
 // --- write shapes (request bodies) ---
@@ -382,12 +398,15 @@ export interface RepeaterRelayInput {
   multiAcks?: number | null;
   advertInterval?: number | null;
   floodAdvertInterval?: number | null;
+  relayPeers: RelayPeer[];
+  dedupeHold?: number | null;
 }
 
 export interface RepeaterAdminInput {
   ownerInfo: string;
   adminPassword?: string; // omit = keep, "" = clear
   guestPassword?: string;
+  readOnlyPassword?: string;
 }
 
 // An unsaved rss or cap bot to try against its live feed; itemId picks the item a render uses.
@@ -476,7 +495,7 @@ export async function request(
 }
 
 // Write handlers that create a resource return { id } of the new/affected row.
-async function requestJSON<T>(url: string, method: string, body?: unknown): Promise<T> {
+export async function requestJSON<T>(url: string, method: string, body?: unknown): Promise<T> {
   const res = await request(url, method, body);
   return (await res.json()) as T;
 }
@@ -487,12 +506,39 @@ async function requestId(url: string, method: string, body?: unknown): Promise<n
   return json?.id ?? 0;
 }
 
+export type ModemSwitchSetting = "modem" | "on" | "off";
+
+export interface ModemSwitch {
+  supported: boolean;
+  setting: ModemSwitchSetting;
+  current: boolean | null;
+}
+
+export interface ModemTuning {
+  kiss: boolean;
+  connected: boolean;
+  rxBoost: ModemSwitch;
+  femRxGain: ModemSwitch;
+  femTxGain: ModemSwitch;
+  agcReset: { supported: boolean; settingSecs: number | null; currentSecs: number | null };
+}
+
+export interface ModemTuningInput {
+  rxBoost: ModemSwitchSetting;
+  femRxGain: ModemSwitchSetting;
+  femTxGain: ModemSwitchSetting;
+  agcResetSecs: number | null;
+}
+
 // --- write functions ---
 
 export const configApi = {
   putSettings: (input: SettingsInput) => request("/api/config/settings", "PUT", input),
   putFloodRegions: (regions: FloodRegion[], floodScope: FloodScope) =>
     request("/api/config/regions", "PUT", { regions, floodScope }),
+  putAllowedHosts: (hosts: string[]) => request("/api/config/allowed-hosts", "PUT", { hosts }),
+  putEmbedSites: (sites: string[]) => request("/api/config/embed-sites", "PUT", { sites }),
+  putModemTuning: (input: ModemTuningInput) => requestJSON<ModemTuning>("/api/config/modem", "PUT", input),
   // The radio hats this binary knows how to wire. Empty until the backend is
   // up, which the UI shows as "no boards" rather than an empty picker.
   getSpiBoards: () => requestJSON<SpiBoard[]>("/api/spi/boards", "GET"),

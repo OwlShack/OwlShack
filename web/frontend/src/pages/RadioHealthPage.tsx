@@ -204,8 +204,8 @@ export function RadioHealthPage() {
       <section className="flex flex-col gap-2">
         <SectionTitle eyebrow="Receive" title="Losses and stalls" />
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-px bg-border rounded-md overflow-hidden">
-          <StatTile label="Queue full (new)" value={num(status.inboundDroppedNew)} band={faultBand(status.inboundDroppedNew)} />
           <StatTile label="Queue full (oldest)" value={opt(status.inboundDroppedOldest)} band={faultBand(status.inboundDroppedOldest ?? 0)} />
+          <StatTile label="Queue full (new)" value={opt(status.inboundDroppedNew)} band={faultBand(status.inboundDroppedNew ?? 0)} />
           <StatTile label="Board frame decode" value={opt(status.hwDecodeErrors)} band={faultBand(status.hwDecodeErrors ?? 0)} />
           <StatTile label="Radio recv errors" value={opt(status.recvErrors)} band={faultBand(status.recvErrors ?? 0)} />
           <StatTile label="Handler slow" value={num(status.handlerSlow)} band={faultBand(status.handlerSlow)} />

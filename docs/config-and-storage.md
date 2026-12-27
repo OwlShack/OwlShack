@@ -14,7 +14,9 @@ whole-document fetch or PUT** — the old `GET/PUT /api/config` (and
 `hooks/useConfig.ts`) were removed because the GET shipped every secret to the
 browser. Read DTOs are **secret-redacted** (`privateKeySet` / `passwordSet` /
 `modemTokenSet` booleans); a write **omits** a secret field to keep the stored
-value, sends it to set, sends `""` to clear. The openHop modem token is one of
+value, sends it to set, sends `""` to clear. A kept broker password or modem
+token never follows a change of address: omitting it then is a 422, and a
+broker whose auth type isn't `basic` stores no password. The openHop modem token is one of
 these: it lives in `settings.modem_token`, never inside the connection string,
 because `GET /api/config/settings` returns that string in full.
 
@@ -29,6 +31,38 @@ rename/key-rotation keeps the row's id. Reloads are diff-based
 sessions intact, no re-advert; log-level changes apply with zero restarts. A
 radio/connection change still restarts everything (modem reconnect);
 `listenAddr` needs a process restart.
+
+- **Allowed hosts** (`settings.allowed_hosts`, `internal/api/allowed_hosts.go`)
+  stop DNS rebinding: a site that points its own domain at this machine is
+  same-origin to a browser, so every request for a `Host` we don't know is a 403,
+  the WebSocket included. IP addresses, names with no dot and local suffixes
+  (`.local`, `.lan`, `.home.arpa` and so on) always pass; anything else must be in
+  the list or in the `ALLOWED_HOSTS` environment variable, which is there for an
+  install only reachable through a proxy. It is read per request, so a save applies
+  at once, and a save that would drop the name in use is refused.
+- **Embed sites** (`settings.embed_sites`, `internal/api/embed_sites.go`) are the
+  origins that may show the UI in a frame, sent as the page's `frame-ancestors`
+  policy. Only OwlShack itself may by default, which stops clickjacking. A save
+  applies from the next page load.
+- **Saved remote passwords never leave the server.** A contact read carries
+  `repeaterPasswordSet` and `roomPasswordSet` instead, and the logins take
+  `{ "useSaved": true }` in place of `password`.
+
+- **Rooms we host** (`rooms`, `internal/app/rooms.go`) are config like the
+  repeater, but there can be several, matched on reload by row id. Regions,
+  default region and home region apply to a running room; any other change
+  restarts that room alone. A room that cannot start is left out with its reason
+  in `GET /api/rooms` and the health problems, and never stops the others or the
+  radio. The reads answer resolved values for everything but `pathHashSize`,
+  which stays null while it inherits, and the reload diff compares resolved
+  values too, so saving what was shown restarts nothing.
+- **Room members and posts are not config.** `room_members` is each room's
+  access list (guests are never saved) with the `sync_since` of the newest post
+  the member has acknowledged; `room_posts` keeps the newest `keep_posts`. A
+  post's `post_timestamp` is the number members sync by, so it only ever rises:
+  `rooms.last_post_timestamp` holds the highest handed out, even after that post
+  is deleted. Both go with their room, and a write that arrives after a room is
+  deleted fails its foreign key and is only logged.
 
 - **Local sensors are not config.** `sensors` (provider, kind, name, options
   JSON, bindings JSON; the name unique ignoring case), `sensor_state` (one row per
@@ -281,6 +315,12 @@ radio/connection change still restarts everything (modem reconnect);
   repeaters, then sends each an anon REGIONS request (type 0x01, direct, empty reply path, from the
   first companion) and retries once: the firmware answers only a direct one, and only 4 every 3
   minutes from anyone (`anon_limiter(4, 180)`), so a second retry would cost half that.
+- **Relay peers are `repeater.relay_peers`** (JSON `[{pubkey, mode}]`, mode `ignore` or
+  `dedupe`, full 64-hex keys) with `repeater.dedupe_hold` (airtimes, NULL = 4, 4-20: less lets a
+  firmware repeater at its default txdelay relay after the hold ends). They save with the rest of
+  the relay policy through `PUT /api/config/repeater/relay`, which replaces the whole list (`relayPeers` is
+  required, 422 without it, and `[]` clears it) and restarts the node, so the repeater parses the list once at start. What they do on the air is in
+  [firmware-protocol.md](./firmware-protocol.md).
 - **DM acceptance is `companions.dm_policy`** (`contacts` | `allowlist` |
   `anyone`, default `contacts`) with `companions.dm_allow` holding the
   allowlist's pubkeys newline-encoded, the same encoding `triggers.contacts`
@@ -451,7 +491,9 @@ without hand-copying `meshcore.db`. UI is `BackupWizard` (opened from
 - **Import sniffs the upload**: the `SQLite format 3\0` magic means a backup
   (staged); anything else goes through `importConfigFile`, so an operator can
   also bring an old `.toml`/`.yaml`/`.json` config across through the UI. The
-  filename only picks the parser.
+  filename only picks the parser. An upload never reads key files, and any
+  import adds to `allowedHosts` rather than replacing it, so it can't lock out
+  whoever is importing.
 - **A backup carries secrets** — channel keys, broker credentials, saved
   repeater passwords — so the export sets `Cache-Control: no-store` and both
   the wizard and the panel say so.
@@ -546,7 +588,8 @@ A type-agnostic poller (`internal/monitor`) polls monitored contacts on a stagge
 - **Metric keys are channel-faithful.** A node's *own* readings keep clean names (`mcu_temperature`, `battery`); *external* sensors carry their LPP channel (`temperature_ch2`, `humidity_ch3`) — the channel is the firmware's stable per-sensor identity on 1.16+. Status fields are fixed names (`last_snr`, `battery_mv`). Don't strip the channel to "unify" sensors — that makes multi-sensor identity order-dependent. Frontend tiles pattern-match by type (`metricKeysOfType` in `NodeStatTiles.tsx`), so they render whatever channel a board uses; `metricDef`/`metricOrderIndex` resolve `_chN` keys back to the base catalogue.
 - **Firmware channel split:** ≤1.15 lumps all sensors on the self channel (ch1); 1.16+ gives each its own (ch2+). `parseRepeaterTelemetry` marks only the FIRST self-type reading on the self channel as the node's own (MCU temp/battery/location), the rest external — otherwise 1.15's external temp collides with the MCU temp under `mcu_temperature` and is lost. A 1.15→1.16 upgrade changes a board's channel keys (accepted one-off history discontinuity).
 - **Snapshot merges, never blanks:** `UpsertNodeState` merges new readings onto the stored snapshot, so a partial poll (status OK, telemetry failed) keeps last-known values; a fully-failed poll uses `MarkPollFailure` (touches only `last_poll_ts`/`last_error`). Telemetry/neighbours probes retry once in-poll (`monitorProbeAttempts`).
-- **Sensors are kind `sensor`.** With `metadata.monitorPush` off, `sensorCollector` polls one sessionless telemetry request like a companion. With it on, each poll logs in with `repeaterPassword`, reads telemetry in the session, then sends REQ 0x08 SUBSCRIBE with `monitorPushDeltas` for one poll interval plus 10 minutes (capped at 65535 s), so every poll renews the watch and a sensor reboot or an OwlShack restart heals at the next one. Pushes go through `monitor.Service.RecordPush` into `node_metrics`/`node_state` and the `metrics` topic, and out on `telemetry` for an open Telemetry tab. An unset interval is 1 h while pushing, and the PATCH refuses an interval over 18 h (`api.MaxPushIntervalSecs`) or push with no readings. A refusal (no default region) is kept on the repeater client (`SubscribeRefused`), shown in the settings, and drops the default back to 6 h; an unanswered subscribe is a retry failure, a rejected one is not. Saving push settings makes the sensor due (`PollSoon`, so it never races a poll in flight), and turning push or monitoring off sends UNSUBSCRIBE; a poll re-reads the contact before subscribing and stops a watch push no longer wants. The client listens for a sent tag before its reply (the sensor takes it first), keeps the static secret on the watch so a logout loses no pushes, and ignores pushes from the moment a stop is sent. A push updates `last_ok_ts` but leaves the last poll's time and error. Watches live only in the client's memory, so a restart or a rebuilt radio client re-polls every sensor (`pollSensorsSoon`); the PATCH refuses push on a non-sensor, deltas that don't fit the sensor's 14 bytes, and the on/off types a strict `>` can never fire. The UI offers only readings before the first humidity: `findTelemValue` reads humidity as 2 bytes, so past it the firmware's walk lands wherever the live values send it.
+- **Sensors are kind `sensor`; 1.18+ sensors and 1.19+ repeaters can push.** With `metadata.monitorPush` off, `sensorCollector` polls one sessionless telemetry request like a companion. With it on, each poll logs in with `repeaterPassword`, reads telemetry in the session, then sends REQ 0x08 SUBSCRIBE with `monitorPushDeltas` for one poll interval plus 10 minutes (capped at 65535 s for a sensor and 3600 s for a repeater), so every poll renews the watch and a sensor reboot or an OwlShack restart heals at the next one. Pushes go through `monitor.Service.RecordPush` into `node_metrics`/`node_state` and the `metrics` topic, and out on `telemetry` for an open Telemetry tab. An unset interval is 1 h while pushing (50 min for a repeater), and the PATCH refuses an interval over 18 h (50 min for a repeater) or push with no readings. What stopped a watch is kept on the repeater client (`PushProblem`: `noRegion`, `noLocation`, `guestLogin` or `unsupported`), shown in the settings, and drops the default back to 6 h. An old repeater ignores SUBSCRIBE, so after silence the owner-info version tells old firmware from a lost packet (`askWhySilent`); an unanswered subscribe is a retry failure, a rejected one is not. Saving push settings makes the sensor due (`PollSoon`, so it never races a poll in flight), and turning push or monitoring off sends UNSUBSCRIBE; a poll re-reads the contact before subscribing and stops a watch push no longer wants. The client listens for a sent tag before its reply (the sensor takes it first), keeps the static secret on the watch so a logout loses no pushes, and ignores pushes from the moment a stop is sent. A push updates `last_ok_ts` but leaves the last poll's time and error. Watches live only in the client's memory, so a restart or a rebuilt radio client re-polls every sensor (`pollPushingSoon`); the PATCH refuses push on anything but a sensor or repeater, deltas that don't fit the sensor's 14 bytes, and the on/off types a strict `>` can never fire. The UI offers only readings before the first humidity: `findTelemValue` reads humidity as 2 bytes, so past it the firmware's walk lands wherever the live values send it. A position (type 136) is watched as metres moved, on a sensor only, and takes 11 of the 14 bytes. It needs a 1.19 sensor, which nothing on the wire tells apart from 1.18 (that one reads the distance as 0 and pushes on any jitter), so the page says so. A login with the shared read-only password gets no location and the firmware refuses the watch with the same expiry 0 as a missing region, hence `noLocation`.
+- **Our repeater's logins:** `repeater_acl` holds only clients with a role of their own. Guests and `read_only_password` logins are shared, so they live in memory and show as `saved: false`. The admin PUT checks only the passwords it is sent: at most 15 bytes, and different from the other two. `passwordsMatch` flags a pair from before that rule.
 - **Manual poll:** `monitor.Service.PollNow` (behind `POST /api/nodes/{pubkey}/poll`) runs an out-of-band poll, serialized against scheduled polls via `pollMu.TryLock` (returns "a poll is already in progress" rather than racing the radio).
 - **Overview staleness dot** derives from each node's configured interval, not a constant: stale when `age > interval + max(25%, 5min)`. The interval is exposed per-node via `intervalSecs` on `/api/nodes/monitored`.
 - **List membership is toggle-driven, not data-driven:** `/api/nodes/monitored` lists the poller's current target set (`monitor.Service.Targets()`, i.e. contacts with the monitor flag), merged with `node_state` snapshots where they exist. A freshly enrolled node appears immediately with `lastPollTs: 0` (UI shows a muted dot + "waiting for first poll"); toggling monitoring off hides a node even though its `node_state` row is retained. Don't go back to listing `node_state` rows directly — that hid new nodes until their first poll and showed unmonitored leftovers forever.
@@ -609,11 +652,23 @@ POST /api/companions/{name}/repeaters/{pubkey}/cli           { command }
 GET|DELETE /api/companions/{name}/repeaters/{pubkey}/session
 GET|DELETE /api/companions/{name}/repeaters/{pubkey}/path       GET: { outPath, hops, hasPath, directNeighbor, pathHashSize (the route's), bytesPerHop }
 PUT  /api/companions/{name}/repeaters/{pubkey}/path            { route: flood|direct|path, path?, pathHashSize }
-GET  /api/companions/{name}/repeaters/{pubkey}/subscription   (1.18+ sensor) Monitoring's push watch: {active, expires?, scope?, refused}
+GET  /api/companions/{name}/repeaters/{pubkey}/subscription   (1.18+ sensor, 1.19+ repeater) Monitoring's push watch: {active, expires?, scope?, problem: none|noRegion|guestLogin|unsupported}
 GET  /api/companions/{name}/repeaters/{pubkey}/regions         (admin; repeaters and rooms) {regions:[{name,parent,denyFlood}], home ("*" none), default ("" none), defaultSupported, partial}; 422 when the firmware has no regions. Edits go through .../cli, and `region save` keeps them
 
 POST /api/companions/{name}/rooms/{pubkey}/login             { password, syncSince? }
 GET|DELETE /api/companions/{name}/rooms/{pubkey}/session
+
+# The rooms we host, by row id. 404 for an id that isn't there, 409 while the
+# room isn't running (the reason is in "error"), 422 for a bad or missing field.
+GET  /api/rooms                                              (every configured room, running or not: problem says why not; readings null when there are none)
+GET  /api/rooms/{id}/posts?before=&limit=                    (newest first; before is a post id, limit 1-500, default 100)
+POST /api/rooms/{id}/posts                                   { text }   (written as the room; at most 150 bytes)
+DELETE /api/rooms/{id}/posts/{postId}
+GET  /api/rooms/{id}/members                                 (lastSeen and syncSince unix seconds; delivery upToDate | waiting | notHeard | stopped)
+PUT  /api/rooms/{id}/members/{pubkey}                        { permission }   (1 read-only, 2 read and write, 3 admin; full key, and only someone already in the list)
+DELETE /api/rooms/{id}/members/{pubkey}
+POST /api/rooms/{id}/advert                                  { mode: flood | zero-hop }
+DELETE /api/rooms/{id}/stats                                 (the packet counters; posts received and pushed stay, as in the firmware)
 
 # Per-resource config REST. Reads are scoped + secret-redacted (privateKeySet /
 # passwordSet booleans, never the raw secret). Writes validate the whole
@@ -624,8 +679,13 @@ GET  /api/config/settings                                    (radio/connection/l
 PUT  /api/config/settings
 PUT  /api/config/repeater/scope                              { floodScope }   (everywhere or one of its regions; allows flood on it, as `region default`)
 PUT  /api/config/repeater/home                               { region }       ("*" for none; a label, as `region home`)
+PUT  /api/config/allowed-hosts                               { hosts: [name] }   (the whole list; bare lower-case names)
+PUT  /api/config/embed-sites                                 { sites: [origin] }   (the whole list; scheme://host[:port], [] for none)
 PUT  /api/config/regions                                     { regions: [{name, parent}], floodScope }   (the list and default together; both required, every parent too)
 GET|POST /api/discover/regions                               (Discover nearby: POST starts or joins a run, 503 without a companion; poll GET for phase listening|asking|done)
+GET|POST /api/config/rooms                                   (POST { name, adminPassword, guestPassword, allowReadOnly, privateKey? }; guestPassword "" lets anyone post)
+PUT|DELETE /api/config/rooms/{id}                            (PUT: every setting but the regions, all required; a null number is the default, a null secret keeps the stored one)
+PUT  /api/config/rooms/{id}/regions                          { regions: [{name, parent, denyFlood}], homeRegion, floodScope }   (all required; "*" for no home region)
 GET  /api/config/mqtt                                        (feed settings; nodeKind, companion by id)
 PUT  /api/config/mqtt
 GET  /api/config/mqtt/brokers
@@ -646,8 +706,9 @@ GET  /api/regions/at?lat=&lon=         (the region under a point, with its outli
 GET  /api/regions/{id}                 (one region and its outline)
 
 GET  /api/mqtt/status                                        (live broker connection state; runtime, not config)
-GET  /api/radio/status                                       (link counters; packetsRecv/packetsSent/crcErrors/driverErrors/recvRecoveries are SPI-only, inboundDroppedOldest/rxMetaTimeouts/rxMetaMisattributed/hwErrors/txOutcomeLost KISS-only, each absent rather than 0 on the other transport)
+GET  /api/radio/status                                       (link counters; packetsRecv/packetsSent/crcErrors/driverErrors/recvRecoveries are SPI-only, inboundDroppedOldest is KISS and SPI, inboundDroppedNew KISS and openHop, rxMetaTimeouts/rxMetaMisattributed/hwErrors/txOutcomeLost KISS-only, each absent rather than 0 on the other transport)
 POST /api/radio/reset                                        (202; drops the modem and reconnects in the background)
+GET|PUT /api/config/modem                                    (the KISS modem's optional controls; PUT needs every field, sets the modem before storing, 409 with no KISS modem, 502 when it won't take one)
 GET  /api/spi/boards                                         (the board registry; [] when the backend is not up yet)
 GET  /api/serial/ports                                       (host serial devices; `path` is the /dev/serial/by-id name where Linux has one, `device` the tty it resolves to, `stable` false when only the tty exists)
 

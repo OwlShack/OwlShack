@@ -18,6 +18,9 @@ type Backend interface {
 
 	// SPIBoards lists the radio hats this build knows how to wire.
 	SPIBoards() []SPIBoardInfo
+	// ModemTuning is the KISS modem's optional controls; SaveModemTuning sets them on the modem before storing them.
+	ModemTuning(ctx context.Context) (ModemTuning, error)
+	SaveModemTuning(ctx context.Context, in ModemTuningInput) (ModemTuning, error)
 
 	// RadioStats reports the modem's link counters; on the SPI path they are the radio's only health
 	// signal. False means there is no modem to report on, which must not be answered with zeroes.
@@ -109,6 +112,8 @@ type Backend interface {
 	// Config writes by surrogate id: id==0 creates and returns it, id>0 updates; *string secrets are nil=keep, ""=clear.
 	SaveSettings(ctx context.Context, in SettingsInput) error
 	SaveFloodRegions(ctx context.Context, in FloodRegionsInput) error
+	SaveAllowedHosts(ctx context.Context, in AllowedHostsInput) error
+	SaveEmbedSites(ctx context.Context, in EmbedSitesInput) error
 	// SetContactFloodScope validates the value and saves it; sends read it per packet, so nothing reloads.
 	SetContactFloodScope(ctx context.Context, companionID int64, pubkey []byte, scope string) error
 	SaveMqtt(ctx context.Context, in MqttInput) error
@@ -141,6 +146,27 @@ type Backend interface {
 	SetRepeaterRegionFlood(ctx context.Context, name string, denyFlood bool) error
 	RemoveRepeaterRegion(ctx context.Context, name string) error
 	DeleteRepeater(ctx context.Context) error
+
+	// Room config; an unknown id is a 404 StatusError.
+	// RoomConfigs is every configured room, with the defaults filled in but for a path hash size that inherits.
+	RoomConfigs(ctx context.Context) ([]store.Room, error)
+	CreateRoom(ctx context.Context, in RoomCreateInput) (int64, error)
+	UpdateRoom(ctx context.Context, id int64, in RoomInput) error
+	SetRoomRegions(ctx context.Context, id int64, in RoomRegionsInput) error
+	DeleteRoom(ctx context.Context, id int64) error
+
+	// Rooms reports every configured room, a running one with its live counters.
+	Rooms(ctx context.Context) ([]RoomStatus, error)
+	// RoomPosts pages newest first through the posts with an id below before.
+	RoomPosts(ctx context.Context, id, before int64, limit int) ([]RoomPost, error)
+	// PostToRoom posts as the room itself, which must be running.
+	PostToRoom(ctx context.Context, id int64, text string) (RoomPost, error)
+	DeleteRoomPost(ctx context.Context, id, postID int64) error
+	RoomMembers(ctx context.Context, id int64) ([]RoomMember, error)
+	SetRoomMember(ctx context.Context, id int64, pubkey string, permission int) error
+	RemoveRoomMember(ctx context.Context, id int64, pubkey string) error
+	AdvertiseRoom(ctx context.Context, id int64, flood bool) error
+	ClearRoomStats(ctx context.Context, id int64) error
 }
 
 // ValidationError is a backend refusing the request itself, which a handler answers 422 with its reason; any other error is the server's.
@@ -298,14 +324,15 @@ type RadioHealth struct {
 	TxFailedInARow uint64 `json:"txFailedInARow"`
 	TxFailingSecs  *int64 `json:"txFailingSecs"`
 
-	InboundDroppedNew uint64 `json:"inboundDroppedNew"`
-	HandlerSlow       uint64 `json:"handlerSlow"`
+	HandlerSlow uint64 `json:"handlerSlow"`
 
 	// Absent where the transport cannot measure them at all, 0 where it measured none.
-	CRCErrors    *uint64 `json:"crcErrors,omitempty"`
-	RecvErrors   *uint64 `json:"recvErrors,omitempty"`
-	DriverErrors *uint64 `json:"driverErrors,omitempty"`
-	HwErrors     *uint64 `json:"hwErrors,omitempty"`
+	InboundDroppedOldest *uint64 `json:"inboundDroppedOldest,omitempty"`
+	InboundDroppedNew    *uint64 `json:"inboundDroppedNew,omitempty"`
+	CRCErrors            *uint64 `json:"crcErrors,omitempty"`
+	RecvErrors           *uint64 `json:"recvErrors,omitempty"`
+	DriverErrors         *uint64 `json:"driverErrors,omitempty"`
+	HwErrors             *uint64 `json:"hwErrors,omitempty"`
 
 	NoiseFloor *int16   `json:"noiseFloor,omitempty"`
 	BatteryMV  *uint16  `json:"batteryMv,omitempty"`
@@ -349,11 +376,11 @@ type RadioStatsInfo struct {
 	CR      uint8  `json:"cr"`
 	TxPower uint8  `json:"txPower"`
 
-	InboundDroppedNew uint64 `json:"inboundDroppedNew"`
-	HandlerSlow       uint64 `json:"handlerSlow"`
+	HandlerSlow uint64 `json:"handlerSlow"`
 
-	HwDecodeErrors       *uint64 `json:"hwDecodeErrors,omitempty"`
 	InboundDroppedOldest *uint64 `json:"inboundDroppedOldest,omitempty"`
+	InboundDroppedNew    *uint64 `json:"inboundDroppedNew,omitempty"`
+	HwDecodeErrors       *uint64 `json:"hwDecodeErrors,omitempty"`
 	RxMetaTimeouts       *uint64 `json:"rxMetaTimeouts,omitempty"`
 	RxMetaMisattributed  *uint64 `json:"rxMetaMisattributed,omitempty"`
 	HwErrors             *uint64 `json:"hwErrors,omitempty"`
@@ -584,6 +611,16 @@ type SettingsInput struct {
 	SetupComplete       *bool `json:"setupComplete"`
 }
 
+// AllowedHostsInput is every name the web UI may be reached by, besides IP addresses and local names, which always work.
+type AllowedHostsInput struct {
+	Hosts *[]string `json:"hosts"` // required; [] clears the list
+}
+
+// EmbedSitesInput is every other site that may show the web UI in a frame, each as an origin such as http://homeassistant.local:8123.
+type EmbedSitesInput struct {
+	Sites *[]string `json:"sites"` // required; [] clears the list
+}
+
 // FloodRegionsInput is the region list and the default every inheriting level resolves to.
 type FloodRegionsInput struct {
 	Regions    *[]store.FloodRegion `json:"regions"`    // required, each with its parent ("*" at the top); [] clears the list
@@ -699,13 +736,17 @@ type RepeaterRelayInput struct {
 	MultiAcks           *int     `json:"multiAcks"`
 	AdvertInterval      *int     `json:"advertInterval"`
 	FloodAdvertInterval *int     `json:"floodAdvertInterval"`
+	// RelayPeers is required and replaces the whole list; [] clears it.
+	RelayPeers *[]store.RepeaterRelayPeer `json:"relayPeers"`
+	DedupeHold *float64                   `json:"dedupeHold"`
 }
 
-// RepeaterAdminInput is the Owner & access section; passwords are nil=keep, ""=clear.
+// RepeaterAdminInput is the Owner & access section; passwords are nil=keep, ""=clear, and the ones set must all differ.
 type RepeaterAdminInput struct {
-	OwnerInfo     string  `json:"ownerInfo"`
-	AdminPassword *string `json:"adminPassword"`
-	GuestPassword *string `json:"guestPassword"`
+	OwnerInfo        string  `json:"ownerInfo"`
+	AdminPassword    *string `json:"adminPassword"`
+	GuestPassword    *string `json:"guestPassword"`
+	ReadOnlyPassword *string `json:"readOnlyPassword"`
 }
 
 // RepeaterScopeInput is the region for its own adverts and replies (firmware default_scope): "everywhere" or "region:<name>" naming one of its regions.
@@ -807,6 +848,7 @@ type BackupOptions struct {
 	Triggers     bool     `json:"triggers"`
 	Mqtt         bool     `json:"mqtt"`
 	Repeater     bool     `json:"repeater"`
+	Rooms        bool     `json:"rooms"` // with their members; their posts also follow messageDays
 	Peers        bool     `json:"peers"`
 	MessageDays  int      `json:"messageDays"`
 	PacketDays   int      `json:"packetDays"`
@@ -819,7 +861,9 @@ type BackupOptions struct {
 type BackupEstimate struct {
 	Companions int64 `json:"companions"`
 	Contacts   int64 `json:"contacts"`
+	Rooms      int64 `json:"rooms"`
 	Messages   int64 `json:"messages"`
+	RoomPosts  int64 `json:"roomPosts"`
 	Packets    int64 `json:"packets"`
 	Peers      int64 `json:"peers"`
 	Metrics    int64 `json:"metrics"`

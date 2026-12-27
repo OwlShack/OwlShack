@@ -37,8 +37,8 @@ func TestSx12xxStats_KeepsCRCAndDriverErrorsSeparate(t *testing.T) {
 	if ls.CRCErrors == nil || *ls.CRCErrors != 7 {
 		t.Errorf("CRCErrors = %v, want 7 (the driver's CRC count, not another counter)", ls.CRCErrors)
 	}
-	if ls.InboundDroppedNew != 5 {
-		t.Errorf("InboundDroppedNew = %d, want 5 (PacketsDropped)", ls.InboundDroppedNew)
+	if ls.InboundDroppedOldest == nil || *ls.InboundDroppedOldest != 5 {
+		t.Errorf("InboundDroppedOldest = %v, want 5 (PacketsDropped)", ls.InboundDroppedOldest)
 	}
 	// PacketsRecvErrors is the firmware's recv_errors, not a SETHARDWARE decode failure.
 	if ls.RecvErrors == nil || *ls.RecvErrors != 3 {
@@ -56,14 +56,15 @@ func TestSx12xxStats_KeepsCRCAndDriverErrorsSeparate(t *testing.T) {
 	}
 	// Nil, not zero: a 0 here would tell a consumer the SPI path measured these and saw none.
 	if ls.RxMetaTimeouts != nil || ls.RxMetaMisattributed != nil || ls.HwErrors != nil ||
-		ls.TxOutcomeLost != nil || ls.InboundDroppedOldest != nil || ls.HwDecodeErrors != nil {
+		ls.TxOutcomeLost != nil || ls.InboundDroppedNew != nil || ls.HwDecodeErrors != nil {
 		t.Errorf("a KISS-only field was populated on the SPI path: %+v", ls)
 	}
 }
 
 // Three modem counters land in three similar-looking fields, so a cross-wire reads as a plausible number.
 func TestModemLinkStats_MapsEachCounterToItsOwnField(t *testing.T) {
-	ls := modemLinkStats(LinkStats{InboundDroppedNew: 5}, 11, 2, 3)
+	five := uint64(5)
+	ls := modemLinkStats(LinkStats{InboundDroppedOldest: &five}, 11, 2, 3)
 	if ls.DriverErrors == nil || *ls.DriverErrors != 11 {
 		t.Errorf("DriverErrors = %v, want 11", ls.DriverErrors)
 	}
@@ -73,8 +74,8 @@ func TestModemLinkStats_MapsEachCounterToItsOwnField(t *testing.T) {
 	if ls.HandlerSlow != 3 {
 		t.Errorf("HandlerSlow = %d, want 3; the driver counts it once setupSPI sets a threshold", ls.HandlerSlow)
 	}
-	if ls.InboundDroppedNew != 5 {
-		t.Errorf("InboundDroppedNew = %d, want the radio counters left intact", ls.InboundDroppedNew)
+	if ls.InboundDroppedOldest == nil || *ls.InboundDroppedOldest != 5 {
+		t.Errorf("InboundDroppedOldest = %v, want the radio counters left intact", ls.InboundDroppedOldest)
 	}
 }
 
@@ -88,9 +89,10 @@ func TestKissLinkStats_LeavesTheSPICountersUnmeasured(t *testing.T) {
 	if ls.PacketsRecv != nil || ls.PacketsSent != nil {
 		t.Errorf("a KISS modem reported a chip packet counter: recv=%v sent=%v", ls.PacketsRecv, ls.PacketsSent)
 	}
-	// The other direction: these five are real measurements here, so nil would hide a genuine zero.
+	// The other direction: these are real measurements here, so nil would hide a genuine zero.
 	for name, got := range map[string]*uint64{
 		"InboundDroppedOldest": ls.InboundDroppedOldest,
+		"InboundDroppedNew":    ls.InboundDroppedNew,
 		"RxMetaTimeouts":       ls.RxMetaTimeouts,
 		"RxMetaMisattributed":  ls.RxMetaMisattributed,
 		"HwErrors":             ls.HwErrors,

@@ -1,13 +1,17 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -110,9 +114,11 @@ func newContactLister(reg *companionRegistry, db *store.Store) monitor.ListerFun
 					targets = append(targets, monitor.Target{})
 				}
 				seen[key], pushing[key] = at, ct.Metadata.MonitorPush
-				interval := monitorInterval(kind, ct.Metadata, c.Repeaters().SubscribeRefused(key))
+				nodeName, _ := nodeIdentity(c, ct)
+				interval := monitorInterval(kind, ct.Metadata, c.Repeaters().PushProblem(key))
 				targets[at] = monitor.Target{
 					Pubkey:       ct.PeerPubKey,
+					Name:         nodeName,
 					CompanionID:  name,
 					Kind:         kind,
 					IntervalSecs: interval,
@@ -126,21 +132,26 @@ func newContactLister(reg *companionRegistry, db *store.Store) monitor.ListerFun
 	}
 }
 
+// nodeIdentity prefers the contact row, which takes every advert; the live table drops one stamped older than the last, as a reflashed board's are.
+func nodeIdentity(c *companion.Companion, ct store.Contact) (name, peerType string) {
+	name, peerType = ct.Name, ct.Type
+	if name != "" && peerType != "" {
+		return name, peerType
+	}
+	id, err := meshcore.NewIdentityFromBytes(ct.PeerPubKey)
+	if err != nil {
+		return name, peerType
+	}
+	if p := c.Node().Peers().Lookup(id.PublicKey()); p != nil {
+		name, peerType = cmp.Or(name, p.Name), cmp.Or(peerType, p.Type)
+	}
+	return name, peerType
+}
+
 // monitorKind trusts the advertised type over the isRepeater flag: companion firmware has no login handler, so that poll only times out.
 func monitorKind(c *companion.Companion, ct store.Contact) string {
-	var peerType string
-	if c != nil {
-		if id, err := meshcore.NewIdentityFromBytes(ct.PeerPubKey); err == nil {
-			if p := c.Node().Peers().Lookup(id.PublicKey()); p != nil {
-				peerType = strings.ToUpper(p.Type)
-			}
-		}
-	}
-	if peerType == "" {
-		// Advert not heard yet: the contact row caches the type the operator or a past advert gave it.
-		peerType = strings.ToUpper(ct.Type)
-	}
-	switch peerType {
+	_, peerType := nodeIdentity(c, ct)
+	switch strings.ToUpper(peerType) {
 	case "REPEATER":
 		return "repeater"
 	case "SENSOR":
@@ -177,7 +188,13 @@ func (rc *repeaterCollector) Collect(ctx context.Context, t monitor.Target) (*mo
 	if !ok {
 		return nil, fmt.Errorf("companion %q is not running", t.CompanionID)
 	}
-	return rc.collect(ctx, c.Repeaters(), t, c.ID(), nodeName(c, t.Pubkey))
+	watch := rc.pushWatch(ctx, c.ID(), t.Pubkey)
+	if w, err := watch(); err != nil {
+		return nil, err
+	} else if w == nil {
+		rc.stopPush(ctx, c.Repeaters(), t.Pubkey)
+	}
+	return rc.collectAndWatch(ctx, c.Repeaters(), t, c.ID(), t.Name, watch)
 }
 
 // pollClient is what a poll needs from the repeater client.
@@ -317,9 +334,9 @@ func probeEnabled(probes []string, name string) bool {
 
 // login uses the admin password stored on the contact, blank when the repeater has none.
 func (rc *repeaterCollector) login(ctx context.Context, client pollClient, t monitor.Target, companionID int64) error {
-	password := ""
-	if contact, err := rc.db.Contacts.Get(ctx, companionID, t.Pubkey); err == nil && contact != nil {
-		password = contact.Metadata.RepeaterPassword
+	password, err := rc.password(ctx, companionID, t.Pubkey)
+	if err != nil {
+		return err
 	}
 	pubkeyHex := hex.EncodeToString(t.Pubkey)
 	key := quietKey(companionID, pubkeyHex)
@@ -330,24 +347,25 @@ func (rc *repeaterCollector) login(ctx context.Context, client pollClient, t mon
 		return err
 	}
 	rc.unanswered.Delete(key)
+	gap(ctx) // a repeater may still be relaying the flooded reply
 	return nil
+}
+
+// password is the one saved on the contact, blank when there is none.
+func (rc *repeaterCollector) password(ctx context.Context, companionID int64, pubkey []byte) (string, error) {
+	ct, err := rc.db.Contacts.Get(ctx, companionID, pubkey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return ct.Metadata.RepeaterPassword, nil
 }
 
 // quietKey is per companion, as each companion's client holds its own session.
 func quietKey(companionID int64, pubkeyHex string) string {
 	return fmt.Sprintf("%d/%s", companionID, pubkeyHex)
-}
-
-// nodeName returns "" when the name is unknown, in which case node_state keeps its previous one.
-func nodeName(c *companion.Companion, pubkey []byte) string {
-	id, err := meshcore.NewIdentityFromBytes(pubkey)
-	if err != nil {
-		return ""
-	}
-	if p := c.Node().Peers().Lookup(id.PublicKey()); p != nil {
-		return p.Name
-	}
-	return ""
 }
 
 // statusReadings: everything lands on channel 0; SNR is already real dB, RSSI and noise are dBm.
@@ -417,7 +435,7 @@ func (cc *companionCollector) Collect(ctx context.Context, t monitor.Target) (*m
 	if !ok {
 		return nil, fmt.Errorf("companion %q is not running", t.CompanionID)
 	}
-	res := &monitor.CollectResult{Name: nodeName(c, t.Pubkey)}
+	res := &monitor.CollectResult{Name: t.Name}
 
 	// Telemetry is all a companion answers.
 	if !probeEnabled(t.Probes, "telemetry") {
@@ -435,28 +453,43 @@ func (cc *companionCollector) Collect(ctx context.Context, t monitor.Target) (*m
 	return res, nil
 }
 
-// pushIntervalSecs is a pushing sensor's default poll, which renews its watch.
-const pushIntervalSecs = 3600
+// Default polls of a pushing node, each renewing its watch; a repeater keeps one for at most an hour.
+const (
+	pushIntervalSecs         = 3600
+	repeaterPushIntervalSecs = 3000
+	freshLogin               = 2 * time.Minute // a guest login newer than this was made with the saved password
+	repeaterWatchSecs        = 3600            // TELEM_SUBSCRIBE_MAX_SECS (simple_repeater/MyMesh.cpp:51)
+)
 
 // takesTarget is whether a companion's contact polls a node: the first in name order does, unless a later one pushes and it doesn't.
 func takesTarget(taken, takenPushes, pushes bool) bool {
 	return !taken || !takenPushes && pushes
 }
 
-// monitorInterval gives a pushing sensor a short default poll, so a rebooted sensor's lost watch comes back soon; refused, it is polled as usual.
-func monitorInterval(kind string, m store.ContactMetadata, refused bool) int64 {
-	if kind == "sensor" && m.MonitorPush && m.MonitorIntervalSecs == 0 && !refused {
-		return pushIntervalSecs
+// monitorInterval gives a pushing node a short default poll, so a rebooted node's lost watch comes back soon; one that won't push is polled as usual.
+func monitorInterval(kind string, m store.ContactMetadata, problem repeater.PushProblem) int64 {
+	if !m.MonitorPush || m.MonitorIntervalSecs != 0 || problem != repeater.PushNoProblem {
+		return m.MonitorIntervalSecs
 	}
-	return m.MonitorIntervalSecs
+	switch kind {
+	case "sensor":
+		return pushIntervalSecs
+	case "repeater":
+		return repeaterPushIntervalSecs
+	}
+	return 0
 }
 
-// pushWatchSecs outlasts the next poll by ten minutes, within the 16 bits the sensor keeps.
-func pushWatchSecs(intervalSecs int64) uint16 {
+// pushWatchSecs outlasts the next poll by ten minutes, within what the node keeps.
+func pushWatchSecs(kind string, intervalSecs int64) uint16 {
 	if intervalSecs <= 0 {
 		intervalSecs = monitor.DefaultIntervalSecs
 	}
-	return uint16(min(intervalSecs+600, 65535))
+	longest := int64(65535)
+	if kind == "repeater" {
+		longest = repeaterWatchSecs
+	}
+	return uint16(min(intervalSecs+600, longest))
 }
 
 // sensorCollector polls a sensor sessionless, as a companion; with push on it logs in, reads telemetry and renews the watch.
@@ -465,10 +498,39 @@ type sensorCollector struct {
 	admin *repeaterCollector
 }
 
-// pushClient is what a pushing sensor's poll needs.
+// pushClient is what a pushing node's poll needs.
 type pushClient interface {
 	pollClient
 	SendSubscribe(pubkeyHex string, timeoutSecs uint16, deltas []meshcore.LPPDataValue, timeout time.Duration) (meshcore.SubscribeReply, error)
+	SendOwnerInfoReq(pubkeyHex string, timeout time.Duration) (*repeater.OwnerInfo, error)
+	PushProblem(pubkeyHex string) repeater.PushProblem
+	SetPushProblem(pubkeyHex string, p repeater.PushProblem)
+}
+
+// pushWanted is the readings a contact wants pushed, nil for none; a failed read is an error, never "none".
+type pushWanted func() ([]store.PushDelta, error)
+
+// pushWatch reads what the contact wants pushed, nil for nothing; it is read again before subscribing, so a poll in flight when push is turned off doesn't start a watch after the stop.
+func (rc *repeaterCollector) pushWatch(ctx context.Context, companionID int64, pubkey []byte) pushWanted {
+	return func() ([]store.PushDelta, error) {
+		ct, err := pushContact(ctx, rc.db, companionID, pubkey)
+		if ct == nil {
+			return nil, err
+		}
+		return ct.Metadata.MonitorPushDeltas, nil
+	}
+}
+
+// stopPush ends a watch the contact no longer wants.
+func (rc *repeaterCollector) stopPush(ctx context.Context, rm *repeater.Client, pubkey []byte) {
+	pubkeyHex := hex.EncodeToString(pubkey)
+	if !rm.Watching(pubkeyHex) {
+		return
+	}
+	if err := rm.SendUnsubscribe(pubkeyHex, monitorReqTimeout); err != nil {
+		rc.log.Warn("push not stopped", "pubkey", pubkeyHex, "error", err)
+	}
+	gap(ctx)
 }
 
 func (sc *sensorCollector) Collect(ctx context.Context, t monitor.Target) (*monitor.CollectResult, error) {
@@ -476,60 +538,125 @@ func (sc *sensorCollector) Collect(ctx context.Context, t monitor.Target) (*moni
 	if !ok {
 		return nil, fmt.Errorf("companion %q is not running", t.CompanionID)
 	}
-	// Read at the start and again before subscribing, so a poll in flight when push is turned off doesn't start a watch after the stop.
-	watch := func() []store.PushDelta {
-		ct, err := sc.admin.db.Contacts.Get(ctx, c.ID(), t.Pubkey)
-		if err != nil || !ct.Metadata.Monitor || !ct.Metadata.MonitorPush {
-			return nil
-		}
-		return ct.Metadata.MonitorPushDeltas
-	}
-	if watch() == nil {
-		rm, pubkeyHex := c.Repeaters(), hex.EncodeToString(t.Pubkey)
-		if rm.Watching(pubkeyHex) {
-			if err := rm.SendUnsubscribe(pubkeyHex, monitorReqTimeout); err != nil {
-				sc.admin.log.Warn("sensor push not stopped", "pubkey", pubkeyHex, "error", err)
-			}
-			gap(ctx)
-		}
+	watch := sc.admin.pushWatch(ctx, c.ID(), t.Pubkey)
+	if w, err := watch(); err != nil {
+		return nil, err
+	} else if w == nil {
+		sc.admin.stopPush(ctx, c.Repeaters(), t.Pubkey)
 		return sc.plain.Collect(ctx, t)
 	}
-	return sc.collect(ctx, c.Repeaters(), t, c.ID(), nodeName(c, t.Pubkey), watch)
+	return sc.collect(ctx, c.Repeaters(), t, c.ID(), t.Name, watch)
 }
 
-func (sc *sensorCollector) collect(ctx context.Context, client pushClient, t monitor.Target, companionID int64, name string, watch func() []store.PushDelta) (*monitor.CollectResult, error) {
+func (sc *sensorCollector) collect(ctx context.Context, client pushClient, t monitor.Target, companionID int64, name string, watch pushWanted) (*monitor.CollectResult, error) {
 	t.Probes = []string{"telemetry"}
-	res, err := sc.admin.collect(ctx, client, t, companionID, name)
+	return sc.admin.collectAndWatch(ctx, client, t, companionID, name, watch)
+}
+
+// collectAndWatch polls the node, then renews its watch; a watch that can't be had costs none of the readings.
+func (rc *repeaterCollector) collectAndWatch(ctx context.Context, client pushClient, t monitor.Target, companionID int64, name string, watch pushWanted) (*monitor.CollectResult, error) {
+	res, err := rc.collect(ctx, client, t, companionID, name)
 	if err != nil {
 		return nil, err
 	}
-	gap(ctx)
-	w := watch()
+	w, err := watch()
+	if err == nil && len(w) > 0 {
+		gap(ctx)
+		w, err = watch()
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			rc.log.Warn("push not renewed", "pubkey", hex.EncodeToString(t.Pubkey), "error", err)
+		}
+		res.RetryFailure = true
+		return res, nil
+	}
 	if len(w) == 0 {
+		return res, nil
+	}
+	pubkeyHex := hex.EncodeToString(t.Pubkey)
+	if s := client.Session(pubkeyHex); !s.CanSubscribe() && time.Since(s.LoggedInAt) > freshLogin {
+		// The saved password may be a better one than the login held was made with.
+		password, err := rc.password(ctx, companionID, t.Pubkey)
+		if err == nil {
+			_, err = client.SendLogin(pubkeyHex, password, monitorLoginTimeout)
+		}
+		if err != nil {
+			rc.log.Debug("login for pushes failed, keeping the one held", "pubkey", pubkeyHex, "error", err)
+		}
+		gap(ctx)
+	}
+	if !client.Session(pubkeyHex).CanSubscribe() {
+		client.SetPushProblem(pubkeyHex, repeater.PushGuestLogin)
+		rc.log.Info("a guest login can't ask for pushes; polling instead", "pubkey", pubkeyHex)
 		return res, nil
 	}
 	deltas := make([]meshcore.LPPDataValue, len(w))
 	for i, d := range w {
 		deltas[i] = meshcore.LPPDataValue{Channel: byte(d.Channel), Type: byte(d.Type), Value: d.Value}
 	}
-	pubkeyHex := hex.EncodeToString(t.Pubkey)
-	_, err = client.SendSubscribe(pubkeyHex, pushWatchSecs(t.IntervalSecs), deltas, monitorReqTimeout)
+	subscribe := func() error {
+		_, err := client.SendSubscribe(pubkeyHex, pushWatchSecs(t.Kind, t.IntervalSecs), deltas, monitorReqTimeout)
+		return err
+	}
+	err = subscribe()
+	if t.Kind == "repeater" && errors.Is(err, repeater.ErrNoReply) {
+		err = rc.askWhySilent(ctx, client, pubkeyHex, subscribe)
+	}
 	switch {
 	case err == nil:
+	case errors.Is(err, errNoSubscribe):
+		client.SetPushProblem(pubkeyHex, repeater.PushUnsupported)
+		rc.log.Info("repeater firmware can't push; polling it instead", "pubkey", pubkeyHex)
 	case errors.Is(err, repeater.ErrSubscribeRefused):
-		sc.admin.log.Info("sensor refused to push; polling it instead", "pubkey", pubkeyHex)
+		rc.log.Info("node refused to push; polling it instead", "pubkey", pubkeyHex)
 	case errors.Is(err, repeater.ErrRejected):
-		// Retrying a request the sensor or the encoder turns down only costs airtime.
-		sc.admin.log.Warn("sensor push rejected", "pubkey", pubkeyHex, "error", err)
+		// Retrying a request the node or the encoder turns down only costs airtime.
+		rc.log.Warn("push rejected", "pubkey", pubkeyHex, "error", err)
 	default:
-		sc.admin.log.Warn("sensor push not renewed", "pubkey", pubkeyHex, "error", err)
+		rc.log.Warn("push not renewed", "pubkey", pubkeyHex, "error", err)
 		res.RetryFailure = true
 	}
 	return res, nil
 }
 
-// pollSensorsSoon re-polls the pushing sensors after their companions' clients are rebuilt, which forgets every watch.
-func pollSensorsSoon(mon *monitor.Service, db *store.Store, companions []*companion.Companion) {
+// errNoSubscribe is a repeater before 1.19, which ignores a subscribe.
+var errNoSubscribe = errors.New("the repeater's firmware has no subscribe")
+
+// askWhySilent tells old firmware from a lost packet: owner info, which every firmware with it answers, carries the version. Once known to be old, one unanswered subscribe a poll is enough to notice an upgrade.
+func (rc *repeaterCollector) askWhySilent(ctx context.Context, client pushClient, pubkeyHex string, subscribe func() error) error {
+	if client.PushProblem(pubkeyHex) == repeater.PushUnsupported {
+		return errNoSubscribe
+	}
+	gap(ctx)
+	info, err := client.SendOwnerInfoReq(pubkeyHex, monitorReqTimeout)
+	if err != nil {
+		return err
+	}
+	gap(ctx)
+	// Asked again even of an old version: an OwlShack repeater has subscribe but numbers itself as OwlShack does.
+	major, minor, known := firmwareVersion(info.FirmwareVersion)
+	if err = subscribe(); errors.Is(err, repeater.ErrNoReply) && (!known || major < 1 || major == 1 && minor < 19) {
+		return errNoSubscribe
+	}
+	return err
+}
+
+var firmwareVersionRE = regexp.MustCompile(`^v?(\d+)\.(\d+)`)
+
+// firmwareVersion reads "v1.19.0"; ok is false for a build that numbers itself some other way.
+func firmwareVersion(s string) (major, minor int, ok bool) {
+	m := firmwareVersionRE.FindStringSubmatch(s)
+	if m == nil {
+		return 0, 0, false
+	}
+	major, err1 := strconv.Atoi(m[1])
+	minor, err2 := strconv.Atoi(m[2])
+	return major, minor, err1 == nil && err2 == nil
+}
+
+// pollPushingSoon re-polls the pushing nodes after their companions' clients are rebuilt, which forgets every watch.
+func pollPushingSoon(mon *monitor.Service, db *store.Store, companions []*companion.Companion) {
 	for _, c := range companions {
 		contacts, err := db.Contacts.List(context.Background(), c.ID())
 		if err != nil {
@@ -543,24 +670,38 @@ func pollSensorsSoon(mon *monitor.Service, db *store.Store, companions []*compan
 	}
 }
 
-// pushWanted is whether the contact still asks for pushes: a watch can outlive its settings (a deleted contact, a stop the sensor
-// never heard), and its pushes are then not ours to keep.
-func pushWanted(ctx context.Context, db *store.Store, companionID int64, pubkey []byte) bool {
+// pushContact is the contact while it still asks for pushes, else nil: a watch can outlive its settings (a deleted contact, a stop the
+// node never heard), and its pushes are then not ours to keep.
+func pushContact(ctx context.Context, db *store.Store, companionID int64, pubkey []byte) (*store.Contact, error) {
 	ct, err := db.Contacts.Get(ctx, companionID, pubkey)
-	return err == nil && ct.Metadata.Monitor && ct.Metadata.MonitorPush
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !ct.Metadata.Monitor || !ct.Metadata.MonitorPush {
+		return nil, nil
+	}
+	return ct, nil
 }
 
-// pushRecorder stores a sensor's push in Monitoring as it arrives.
+// pushRecorder stores a node's push in Monitoring as it arrives.
 func pushRecorder(mon *monitor.Service, db *store.Store) func(c *companion.Companion, pubkeyHex string, t *telemetry.Telemetry) {
 	return func(c *companion.Companion, pubkeyHex string, t *telemetry.Telemetry) {
 		pk, err := hex.DecodeString(pubkeyHex)
 		if err != nil {
 			return
 		}
-		if !pushWanted(context.Background(), db, c.ID(), pk) {
+		ct, err := pushContact(context.Background(), db, c.ID(), pk)
+		if err != nil {
+			slog.Warn("push not recorded", "component", "monitor", "pubkey", pubkeyHex, "error", err)
+		}
+		if ct == nil {
 			return
 		}
-		mon.RecordPush(monitor.Target{Pubkey: pk, CompanionID: c.Name(), Kind: "sensor"}, nodeName(c, pk), telemetryReadings(t))
+		name, _ := nodeIdentity(c, *ct)
+		mon.RecordPush(monitor.Target{Pubkey: pk, CompanionID: c.Name(), Kind: monitorKind(c, *ct)}, name, telemetryReadings(t))
 	}
 }
 

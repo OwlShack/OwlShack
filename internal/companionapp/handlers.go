@@ -18,6 +18,7 @@ import (
 	"github.com/OwlShack/OwlShack/internal/buildinfo"
 	"github.com/OwlShack/OwlShack/internal/client/repeater"
 	"github.com/OwlShack/OwlShack/internal/config"
+	"github.com/OwlShack/OwlShack/internal/meshtext"
 	"github.com/OwlShack/OwlShack/internal/modem"
 	"github.com/OwlShack/OwlShack/internal/node/companion"
 	"github.com/OwlShack/OwlShack/internal/store"
@@ -480,7 +481,7 @@ func (c *conn) sendText(comp *companion.Companion, cmd mc.SendTxtMsgCommand) {
 		res, err := comp.SendAppDM(pubHex, cmd.Text, cmd.SenderTimestamp, int(cmd.Attempt), c.session.scope, func(ack uint32, rt time.Duration) {
 			s.push(mc.PushSendConfirmedResponse{AckCode: ack, RoundTrip: uint32(rt.Milliseconds())}.ToBytes())
 		})
-		if errors.Is(err, node.ErrTextTooLong) {
+		if errors.Is(err, node.ErrTextTooLong) || errors.Is(err, meshtext.ErrInvalidText) {
 			c.send(errFrame(mc.ErrCodeIllegalArg))
 			return
 		}
@@ -606,6 +607,8 @@ func sendErrCode(err error) byte {
 	switch {
 	case errors.Is(err, repeater.ErrUnknownPeer), errors.Is(err, repeater.ErrBadPubkey):
 		return mc.ErrCodeNotFound
+	case errors.Is(err, meshtext.ErrInvalidText):
+		return mc.ErrCodeIllegalArg
 	}
 	return mc.ErrCodeTableFull
 }
@@ -660,7 +663,7 @@ func (c *conn) stats(comp *companion.Companion, env *Env, kind byte) mc.StatsRes
 func (c *conn) addUpdateContact(comp *companion.Companion, cmd mc.AddUpdateContactCommand) []byte {
 	s := c.srv
 	ctx := context.Background()
-	pub, advType, flags, outLen, name := cmd.PublicKey[:], cmd.Type, cmd.Flags, cmd.OutPathLen, cmd.Name
+	pub, advType, flags, outLen, name := cmd.PublicKey[:], cmd.Type, cmd.Flags, cmd.OutPathLen, firmwareName(cmd.Name)
 	if size, hops := meshcore.PathLenFields(outLen); outLen != mc.OutPathUnknown && (size < config.MinPathHashSize || size > config.MaxPathHashSize || int(size)*int(hops) > len(cmd.OutPath)) {
 		return errFrame(mc.ErrCodeIllegalArg)
 	}

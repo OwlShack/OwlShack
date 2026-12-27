@@ -77,6 +77,9 @@ type RepeaterOps struct {
 }
 
 type Server struct {
+	crossOrigin http.CrossOriginProtection
+	envHosts    []string
+
 	store     *store.Store
 	hub       *Hub
 	mux       *http.ServeMux
@@ -99,6 +102,7 @@ func NewServer(st *store.Store, assets fs.FS, log *slog.Logger) *Server {
 		log:       log,
 		assets:    assets,
 		startedAt: time.Now(),
+		envHosts:  envHosts(),
 	}
 	s.routes()
 	return s
@@ -131,6 +135,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/discover", s.handleStartDiscovery)
 	s.mux.HandleFunc("GET /api/discover/regions", s.handleRegionScanState)
 	s.mux.HandleFunc("POST /api/discover/regions", s.handleStartRegionScan)
+	s.mux.HandleFunc("GET /api/config/modem", s.handleGetModemTuning)
+	s.mux.HandleFunc("PUT /api/config/modem", s.handlePutModemTuning)
 	s.mux.HandleFunc("GET /api/spi/boards", s.handleSPIBoards)
 	s.mux.HandleFunc("GET /api/serial/ports", s.handleSerialPorts)
 	s.mux.HandleFunc("GET /api/radio/status", s.handleRadioStatus)
@@ -158,6 +164,8 @@ func (s *Server) routes() {
 	// Per-resource config REST (writes; validated + reloaded server-side).
 	s.mux.HandleFunc("PUT /api/config/settings", s.handlePutSettings)
 	s.mux.HandleFunc("PUT /api/config/regions", s.handlePutFloodRegions)
+	s.mux.HandleFunc("PUT /api/config/allowed-hosts", s.handlePutAllowedHosts)
+	s.mux.HandleFunc("PUT /api/config/embed-sites", s.handlePutEmbedSites)
 	s.mux.HandleFunc("PUT /api/config/mqtt", s.handlePutMqtt)
 	s.mux.HandleFunc("POST /api/config/mqtt/brokers", s.handleSaveBroker)
 	s.mux.HandleFunc("PUT /api/config/mqtt/brokers/{id}", s.handleSaveBroker)
@@ -243,6 +251,20 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/repeater/discover", s.handleRepeaterNodeDiscover)
 	s.mux.HandleFunc("PUT /api/repeater/acl/{pubkey}", s.handleRepeaterNodeSetACL)
 	s.mux.HandleFunc("DELETE /api/repeater/stats", s.handleRepeaterNodeClearStats)
+	s.mux.HandleFunc("GET /api/config/rooms", s.handleGetConfigRooms)
+	s.mux.HandleFunc("POST /api/config/rooms", s.handleCreateRoom)
+	s.mux.HandleFunc("PUT /api/config/rooms/{id}", s.handleUpdateRoom)
+	s.mux.HandleFunc("PUT /api/config/rooms/{id}/regions", s.handleSetRoomRegions)
+	s.mux.HandleFunc("DELETE /api/config/rooms/{id}", s.handleDeleteRoom)
+	s.mux.HandleFunc("GET /api/rooms", s.handleListRooms)
+	s.mux.HandleFunc("GET /api/rooms/{id}/posts", s.handleListRoomPosts)
+	s.mux.HandleFunc("POST /api/rooms/{id}/posts", s.handleCreateRoomPost)
+	s.mux.HandleFunc("DELETE /api/rooms/{id}/posts/{postId}", s.handleDeleteRoomPost)
+	s.mux.HandleFunc("GET /api/rooms/{id}/members", s.handleListRoomMembers)
+	s.mux.HandleFunc("PUT /api/rooms/{id}/members/{pubkey}", s.handleSetRoomMember)
+	s.mux.HandleFunc("DELETE /api/rooms/{id}/members/{pubkey}", s.handleRemoveRoomMember)
+	s.mux.HandleFunc("POST /api/rooms/{id}/advert", s.handleRoomAdvert)
+	s.mux.HandleFunc("DELETE /api/rooms/{id}/stats", s.handleClearRoomStats)
 	s.mux.HandleFunc("GET /api/nodes/monitored", s.handleListMonitoredNodes)
 	s.mux.HandleFunc("GET /api/nodes/neighbor-links", s.handleListNeighborLinks)
 	s.mux.HandleFunc("GET /api/nodes/{pubkey}/metrics", s.handleListNodeMetricNames)
@@ -264,6 +286,14 @@ func (s *Server) routes() {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.refuseUnknownHost(w, r) {
+		return
+	}
+	if err := s.crossOrigin.Check(r); err != nil {
+		s.log.Warn("refused a request from another site", "method", r.Method, "path", r.URL.Path, "origin", r.Header.Get("Origin"))
+		writeError(w, http.StatusForbidden, "refused: this request came from another site")
+		return
+	}
 	s.mux.ServeHTTP(w, s.resolveCompanionRef(r))
 }
 
@@ -384,9 +414,13 @@ func (s *Server) advertSenderLookup() AdvertSenderLookup {
 	return nil
 }
 
+// contentSecurityPolicy stops text off the radio that ever reaches the page as HTML from running a script or redirecting the page's requests.
+const contentSecurityPolicy = "script-src 'self'; object-src 'none'; base-uri 'none'"
+
 func (s *Server) spaHandler() http.Handler {
 	fileServer := http.FileServerFS(s.assets)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy+s.frameAncestors(r))
 		// Unmatched API paths must 404 rather than fall through to the SPA index.
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			writeError(w, http.StatusNotFound, "not found")

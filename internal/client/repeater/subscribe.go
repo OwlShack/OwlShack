@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	meshcore "github.com/OwlShack/meshcore-go"
@@ -11,8 +12,29 @@ import (
 	"github.com/OwlShack/OwlShack/internal/telemetry"
 )
 
-// ErrSubscribeRefused is a sensor's expiry of 0: it pushes only within a region, and a request sent without one needs its default region.
-var ErrSubscribeRefused = errors.New("the sensor refused to push: set a default region on it (its Regions tab)")
+// ErrSubscribeRefused is a node's expiry of 0: it pushes only within a region, and a request sent without one needs its default region.
+var ErrSubscribeRefused = errors.New("the node refused to push: set a default region on it (its Regions tab)")
+
+// PushProblem is why a node we asked isn't pushing to us; the API's word for it.
+type PushProblem string
+
+const (
+	PushNoProblem   PushProblem = "none"
+	PushNoRegion    PushProblem = "noRegion"    // it answered with an expiry of 0
+	PushNoLocation  PushProblem = "noLocation"  // the same answer to a position watch from a read-only login, which a shared password makes blind to location
+	PushGuestLogin  PushProblem = "guestLogin"  // the firmware never answers a guest's subscribe
+	PushUnsupported PushProblem = "unsupported" // it answers other requests, so its firmware has no subscribe
+)
+
+// CanSubscribe reports whether the login held may subscribe, which takes read-only or above; with none held it can't tell and says yes.
+func (s *Session) CanSubscribe() bool {
+	return s == nil || s.IsAdmin || byte(s.Permissions)&permRoleMask >= permReadOnly
+}
+
+const (
+	permRoleMask = 0x03
+	permReadOnly = 1
+)
 
 // TelemetryPushHandler gets a subscribed sensor's readings each time one moves past its threshold.
 type TelemetryPushHandler func(pubkeyHex string, t *telemetry.Telemetry)
@@ -24,7 +46,7 @@ func (rm *Client) SetTelemetryPushHandler(f TelemetryPushHandler) {
 	rm.subsMu.Unlock()
 }
 
-// SendSubscribe asks a firmware 1.18+ sensor to push its telemetry whenever a reading moves by its delta (SensorMesh.cpp:213); it needs a login.
+// SendSubscribe asks a 1.18+ sensor or 1.19+ repeater to push its telemetry whenever a reading moves by its delta; it needs a login of read-only or above.
 func (rm *Client) SendSubscribe(pubkeyHex string, timeoutSecs uint16, deltas []meshcore.LPPDataValue, timeout time.Duration) (meshcore.SubscribeReply, error) {
 	var tagB [4]byte
 	var tag uint32
@@ -61,8 +83,13 @@ func (rm *Client) SendSubscribe(pubkeyHex string, timeoutSecs uint16, deltas []m
 	rm.subsMu.Lock()
 	defer rm.subsMu.Unlock()
 	old, had := rm.dropSubsLocked(pubkeyHex)
-	rm.refused[pubkeyHex] = reply.ExpirySecs == 0
+	delete(rm.problems, pubkeyHex)
 	if reply.ExpirySecs == 0 {
+		rm.problems[pubkeyHex] = PushNoRegion
+		if sess := rm.Session(pubkeyHex); sess != nil && !sess.IsAdmin && byte(sess.Permissions)&permRoleMask == permReadOnly &&
+			slices.ContainsFunc(deltas, func(d meshcore.LPPDataValue) bool { return d.Type == meshcore.LPPGPS }) {
+			rm.problems[pubkeyHex] = PushNoLocation
+		}
 		// A refusal keeps the running watch, now under the new tag.
 		if had {
 			rm.subs[tag] = old
@@ -84,11 +111,22 @@ type Subscription struct {
 	Scope     string
 }
 
-// SubscribeRefused reports whether the sensor refused this client's last subscribe.
-func (rm *Client) SubscribeRefused(pubkeyHex string) bool {
+// PushProblem is what stopped this client's last subscribe to the node.
+func (rm *Client) PushProblem(pubkeyHex string) PushProblem {
 	rm.subsMu.Lock()
 	defer rm.subsMu.Unlock()
-	return rm.refused[pubkeyHex]
+	if p, ok := rm.problems[pubkeyHex]; ok {
+		return p
+	}
+	return PushNoProblem
+}
+
+// SetPushProblem records why a node isn't pushing when its silence, not its answer, says so; the tags it never took are forgotten.
+func (rm *Client) SetPushProblem(pubkeyHex string, p PushProblem) {
+	rm.subsMu.Lock()
+	defer rm.subsMu.Unlock()
+	rm.problems[pubkeyHex] = p
+	rm.dropSubsLocked(pubkeyHex)
 }
 
 // ActiveSubscription is this client's unexpired, answered watch on the sensor, if any.
@@ -137,7 +175,7 @@ func (rm *Client) dropSubsLocked(pubkeyHex string) (Subscription, bool) {
 func (rm *Client) SendUnsubscribe(pubkeyHex string, timeout time.Duration) error {
 	rm.subsMu.Lock()
 	rm.dropSubsLocked(pubkeyHex)
-	delete(rm.refused, pubkeyHex)
+	delete(rm.problems, pubkeyHex)
 	rm.subsMu.Unlock()
 	data, err := rm.sendBinaryRequest(pubkeyHex, []byte{meshcore.ReqTypeUnsubscribe}, timeout, "unsubscribe")
 	if err != nil {

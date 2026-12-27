@@ -875,11 +875,26 @@ func TestFramesReadAsFirmware(t *testing.T) {
 	if got, _ := r.st.Messages.List(bg, r.id, "dm:"+hexOf(bob.PublicKeyBytes()), 5, 0); len(got) != 1 || got[0].Text != "hi" {
 		t.Errorf("sent text %+v, want it to end at the NUL", got)
 	}
+	// Text other nodes would drop unanswered is refused, as a CLI command too.
+	for _, txtType := range []byte{meshcore.TxtTypePlain, meshcore.TxtTypeCLICommand} {
+		bell := append(binary.LittleEndian.AppendUint32([]byte{mc.CmdSendTxtMsg, txtType, 0}, 1700000001), bob.PublicKeyBytes()[:6]...)
+		a.ask([]byte{mc.RespErr, mc.ErrCodeIllegalArg}, append(bell, "bell\x07"...)...)
+	}
 
 	a.ask([]byte{mc.RespOk}, mc.AddUpdateContactCommand{PublicKey: [32]byte(bob.PublicKeyBytes()), Type: meshcore.AdvertTypeChat, OutPathLen: mc.OutPathUnknown, Name: "Bo\x00junk"}.ToBytes()...)
 	if k, _ := r.srv.contact(bob.PublicKeyBytes()); k.Name != "Bo" {
 		t.Errorf("contact name %q, want it to end at the NUL", k.Name)
 	}
+	full := mc.AddUpdateContactCommand{PublicKey: [32]byte(bob.PublicKeyBytes()), Type: meshcore.AdvertTypeChat, OutPathLen: mc.OutPathUnknown}.ToBytes()
+	copy(full[100:132], strings.Repeat("n", 32))
+	a.ask([]byte{mc.RespOk}, full...)
+	if k, _ := r.srv.contact(bob.PublicKeyBytes()); k.Name != strings.Repeat("n", 31) {
+		t.Errorf("contact name %q, want the firmware's 31 bytes", k.Name)
+	}
+	// A channel post needs its 7-byte header; text may be empty.
+	post := []byte{mc.CmdSendChannelTxtMsg, 0, 0, 1, 2, 3, 4}
+	a.ask([]byte{mc.RespErr, mc.ErrCodeUnsupportedCmd}, post[:6]...)
+	a.ask([]byte{mc.RespOk}, post...)
 
 	long := append(append([]byte{mc.CmdSetChannel, 3}, strings.Repeat("x", 32)...), bytes.Repeat([]byte{0x5a}, 16)...)
 	a.ask([]byte{mc.RespOk}, long...)

@@ -9,7 +9,7 @@ import (
 	"github.com/OwlShack/meshcore-go/hardware/openhop"
 	"github.com/OwlShack/meshcore-go/node"
 	"github.com/pelletier/go-toml/v2"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 type ChannelRef struct {
@@ -107,6 +107,10 @@ type Config struct {
 
 	// Web UI
 	ListenAddr *string `json:"listenAddr" yaml:"listenAddr" toml:"listenAddr"`
+	// AllowedHosts are the names besides IP addresses and local ones the web UI may be reached by, such as a proxy's domain.
+	AllowedHosts []string `json:"allowedHosts,omitempty" yaml:"allowedHosts,omitempty" toml:"allowedHosts,omitempty"`
+	// EmbedSites are the other sites that may show the web UI in a frame, such as a Home Assistant dashboard; none may unless listed.
+	EmbedSites []string `json:"embedSites,omitempty" yaml:"embedSites,omitempty" toml:"embedSites,omitempty"`
 	// MapProvider is the basemap, one of MapProviders; nil takes CARTO when MapTileKey is set, else OpenStreetMap.
 	MapProvider *string `json:"mapProvider,omitempty" yaml:"mapProvider,omitempty" toml:"mapProvider,omitempty"`
 	// MapDarkStyle is how OSM is recoloured in dark mode, one of MapDarkStyles; nil is original.
@@ -117,6 +121,9 @@ type Config struct {
 	// ModemToken authenticates this host to an openHop modem over the network. A password: it is
 	// stored on its own rather than inside Connection, which config reads return in full.
 	ModemToken *string `json:"modemToken,omitempty" yaml:"modemToken,omitempty" toml:"modemToken,omitempty"`
+
+	// KissTuning is what a KISS modem is told on every connect.
+	KissTuning KissTuning `json:"kissTuning,omitzero" yaml:"kissTuning,omitempty" toml:"kissTuning,omitempty"`
 
 	// PERCENTAGE, as the firmware's `set dutycycle` takes it; the library's inverted airtime factor is derived in AirtimeFactorOr. nil = 50%.
 	DutyCycle *float64 `json:"dutyCycle,omitempty" yaml:"dutyCycle,omitempty" toml:"dutyCycle,omitempty"`
@@ -135,10 +142,34 @@ type Config struct {
 	// At most one: two repeaters sharing one radio would just relay each other. nil == no repeater.
 	Repeater *RepeaterConfig `json:"repeater,omitempty" yaml:"repeater,omitempty" toml:"repeater,omitempty"`
 
+	// Rooms are the room servers we run.
+	Rooms []RoomConfig `json:"rooms,omitempty" yaml:"rooms,omitempty" toml:"room,omitempty"`
+
 	// Legacy pre-relational aliases; migrateLegacyFormat folds and clears them (legacy.go).
 	NodeType  *string          `json:"nodeType,omitempty" yaml:"nodeType,omitempty" toml:"nodeType,omitempty"`
 	Bots      []BotConfig      `json:"bots,omitempty" yaml:"bots,omitempty" toml:"bot,omitempty"`
 	Observers []legacyObserver `json:"observers,omitempty" yaml:"observers,omitempty" toml:"observer,omitempty"`
+}
+
+// KissTuning is the KISS modem firmware's optional controls (MeshCore 1.19); nil leaves the modem's own setting.
+type KissTuning struct {
+	AGCResetSecs *int  `json:"agcResetSecs,omitempty" yaml:"agcResetSecs,omitempty" toml:"agcResetSecs,omitempty"` // 0 turns it off
+	RxBoost      *bool `json:"rxBoost,omitempty" yaml:"rxBoost,omitempty" toml:"rxBoost,omitempty"`
+	FEMRxGain    *bool `json:"femRxGain,omitempty" yaml:"femRxGain,omitempty" toml:"femRxGain,omitempty"`
+	FEMTxGain    *bool `json:"femTxGain,omitempty" yaml:"femTxGain,omitempty" toml:"femTxGain,omitempty"`
+}
+
+// The firmware keeps the AGC reset interval in 4 s steps, in one byte (KISS_AGC_RESET_MAX_SEC).
+const (
+	AGCResetStepSecs = 4
+	MaxAGCResetSecs  = 1020
+)
+
+func (t KissTuning) Validate() error {
+	if s := t.AGCResetSecs; s != nil && (*s < 0 || *s > MaxAGCResetSecs || *s%AGCResetStepSecs != 0) {
+		return fmt.Errorf("agcResetSecs must be 0 (off) or a multiple of %d up to %d", AGCResetStepSecs, MaxAGCResetSecs)
+	}
+	return nil
 }
 
 func DefaultConfig() Config {
@@ -357,22 +388,10 @@ func (c *Config) ApplyDefaults() {
 		}
 	}
 	if r := c.Repeater; r != nil {
-		for i := range r.Regions {
-			if r.Regions[i].Parent == "" && r.Regions[i].Name != WildcardRegion {
-				r.Regions[i].Parent = WildcardRegion // saved before parents were kept
-			}
-		}
-		// A home or parent named with or without the "#" is the stored region, as the firmware finds it.
-		for _, rg := range r.Regions {
-			if r.HomeRegion != "" && SameRegionName(rg.Name, r.HomeRegion) {
-				r.HomeRegion = rg.Name
-			}
-			for i := range r.Regions {
-				if r.Regions[i].Parent != WildcardRegion && r.Regions[i].Parent != "" && SameRegionName(rg.Name, r.Regions[i].Parent) {
-					r.Regions[i].Parent = rg.Name
-				}
-			}
-		}
+		normaliseRegions(r.Regions, &r.HomeRegion)
+	}
+	for i := range c.Rooms {
+		c.Rooms[i].applyDefaults()
 	}
 }
 

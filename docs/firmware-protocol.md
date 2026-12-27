@@ -152,6 +152,25 @@ The node we run (`internal/node/repeater`) is measured against MeshCore 1.17.1
   SF, so rxdelay is off when the radio params are unknown) and `multi_acks`.
   Setting `WithRxDelay` moves dispatch onto the library's single inbound
   goroutine — handlers still never run concurrently.
+- **Relay peers are OwlShack's own; the firmware has nothing like them.**
+  `RepeaterConfig.RelayPeers` names neighbouring repeaters by full pubkey, and
+  `lastHopPeer` (`forward.go`) matches one against a flood's *last* path hash at
+  that hash's width. `allowForward` never relays a copy whose last hop is a peer.
+  With a `dedupe` peer set, `rxDelay` gives that peer's copy 0 and `rxHold`
+  (`node.WithRxHold`, outside the 50 ms floor and 32 s cap, which now bound the
+  firmware rxdelay alone, as in `calcRxDelay`) adds
+  `DedupeHold` × airtime (default 4) to every other flood, so the peer's relay is
+  processed, refused and marked seen while ours waits, and the held copy then dies
+  as a duplicate. The decision has to come before the duplicate check: the
+  library's TX queue cannot drop an entry, so a longer TX delay only sends the
+  same relay later. The peer's own adverts (`fromDedupePeer`) skip the hold and
+  the count, as it never relays them. `backupRelays` counts the other floods
+  relayed with a dedupe peer set, which still includes the peer's other own floods
+  (their 1-byte source hash can't name it). A 1-byte hash can match another
+  repeater in range, and an ignored copy that arrives first marks the whole packet
+  seen. Two repeaters listing each other as `dedupe` both hold, neither hears the
+  other in time, and both relay; nothing on the air says whether a peer holds, so
+  no tie-break is safe and the UI says to set dedupe on one side only.
 - **Direct replies** to a client route along the path learned from its flood
   request **reversed** into send order (`learnFloodRoute` / `reverseHops`) —
   the PATH-return carries it in the sender's order. Flooded replies copy the
@@ -413,7 +432,7 @@ the node's own voltage and temperature, and a longer path sends channel 1
 alone. Channel 0 is refused: the firmware's LPP reader treats it as the
 end of the data.
 
-## Room servers (chat — "talking" is implemented; management UI is not)
+## Room servers (using a remote one)
 
 A room server (peer type `ROOM`) hosts a server-stored chat: clients log in
 (ANON_REQ), **post** via plain DMs, and the server **pushes** stored posts back
@@ -455,14 +474,14 @@ existing `MessageGroup` sender rendering already handles that.
   only gates the UI (join bar / read-only composer) and posting freshness.
 - **Author names** resolve from the 4-byte pubkey prefix via
   `store.Peers.LookupByHash`; unknown authors render as the hex prefix.
-- **Posts cap at 151 chars** (firmware `MAX_POST_TEXT_LEN = 160-9`); the
-  composer charLimit drops to 151 for ROOM threads — longer text would be
+- **Posts cap at 150 bytes** (`strncpy` into `MAX_POST_TEXT_LEN = 160-9` keeps one less); the
+  composer charLimit drops to 150 for ROOM threads — longer text would be
   silently truncated server-side.
 - **UI**: `CompanionDetailPage` shows a `RoomJoinBar` instead of the composer
   for an un-joined ROOM thread (password + save-to-contact switch → POST
-  `/rooms/{pubkey}/login`); saved password lives in contact metadata
-  `roomPassword`. The PATCH contact-metadata endpoint **replaces** the whole
-  blob — always GET + spread + PATCH (RoomJoinBar does). Read-only role
+  `/rooms/{pubkey}/login`); the saved password lives in contact metadata
+  `roomPassword`, which is write only: a read says just `roomPasswordSet`, and a
+  login uses it with `useSaved`. The PATCH merges, so send only what changes. Read-only role
   disables the composer. `/rooms/{pubkey}/session` returns the bare session
   or `{loggedIn:false}` (and `null` before any login — same presence-of-
   `pubkeyHex` derivation as repeaters).
@@ -491,6 +510,53 @@ existing `MessageGroup` sender rendering already handles that.
     telemetry, so `monitorKind` maps ROOM to the companion collector.
 - **Still not done**: auto re-join on startup, and surfacing the keep-alive
   ACK's unsynced-post count (we don't listen for that ACK).
+
+## Room servers (the ones we host, internal/node/room)
+
+A port of `examples/simple_room_server` at companion-v1.19.0 on the shared
+`internal/node/server` (logins, ACL, CLI, regions, adverts). Any number run on
+one radio. What to keep:
+
+- **Login** answers 13 bytes with firmware level 1. The admin password gives
+  admin, the room password read-write, and anything else read-only if
+  `allow.read.only` is on, else silence. A blank password from a known client
+  keeps its role and its `sync_since`; any other login replaces `sync_since`.
+- **A `TXT_TYPE_PLAIN` text is a post**, from an admin too; only the CLI types
+  reach the CLI, for admins. A guest's text gets no answer. A retry is ACKed
+  again and not stored again. Text is cut at 150 bytes (`MAX_POST_TEXT_LEN` less
+  the `StrHelper::strncpy` NUL). Role 1 can post: the firmware refuses only guests.
+- **Push**: one loop per room, one client's turn at a time. A post waits 6 s
+  (`POST_SYNC_DELAY_SECS`), a login or new post holds pushes 2 s, pushes are
+  1.2 s apart, 150 ms after a client with nothing to get. A client is sent its
+  oldest unsynced post, never its own, and the next only after the ACK, which is
+  keyed by **the client's** public key and is what moves `sync_since`. The ACK
+  may come bare, as a multi-ack or in a PATH. It is given 12 s by flood, or 4 s
+  plus 2 s for each hop and one more. Three misses stop the pushes until the
+  client is heard again.
+- **Keep-alive** (0x02) is answered only when it came direct and a route is
+  known: an ACK with the unsynced count as a fifth byte.
+- Status, telemetry and the access list (admins only) are answered. Anything
+  else, neighbours and owner info included, is silence.
+- A room never relays.
+
+Where we differ on purpose: members, `sync_since` and posts survive a restart
+(the firmware keeps 32 posts in RAM), but as there nothing is pushed to a client
+until it is heard; a new member is offered the newest 32 posts it lacks, not the
+whole history; a post's age is judged by when we received it, as its timestamp
+can run ahead of the clock; an empty post is ACKed and not kept; a read-only
+guest never takes a member's place in a full room; `ro.password` is not
+supported, as the firmware stores it and never reads it.
+
+## Nodes on one radio hear each other
+
+Companions, the repeater and rooms take their radio from the mux with
+`node.WithSiblingPackets()`, so each gets a local copy of what the others send
+once it has gone out. A local copy has no SNR or RSSI (store null, never 0) and
+0 hops, is never relayed, and is not counted as received; the repeater keeps it
+out of its neighbours. A repeater's echo of the same packet is then a duplicate.
+The MQTT observer and the packet log use radios without it: they report what was
+on the air. Two of our bots that trigger each other loop as two radios would,
+each reply costing a transmission.
 
 ## The MeshCore app over TCP (internal/companionapp)
 
@@ -599,3 +665,18 @@ Settings (see [mqtt-and-radio.md](./mqtt-and-radio.md)).
   repeater's `allowForward` refuses a flood `FindFloodMatch` gives nil; from meshcore-go v1.10 the
   library no longer gates relays itself.
 
+## MeshCore 1.19 additions
+
+- **Text must be valid** (`UTF8Helpers.h`, `isValidUtf8TextAndPadding`): control characters other than
+  tab, CR and LF, broken UTF-8, or non-zero padding drop a text before it is stored or ACKed, and set
+  err_events 0x100 until `clear stats`. `meshtext.Check` refuses such text before we store or send it.
+- **Three passwords** (`simple_repeater/MyMesh.cpp:103`): admin, then `ro.password` (READ_ONLY), then
+  guest. The last two are shared logins: RAM only, never lowering a saved role or evicting a saved
+  client. A sensor gives an `ro.password` login no location. A room stores `ro.password` but ignores it.
+- **REQ has its own replay timestamp**: a repeater wants it newer than the last, a room takes an equal one.
+- **Repeater subscriptions** (`simple_repeater/MyMesh.cpp:464`): SUBSCRIBE needs READ_ONLY or above
+  (a guest gets silence), 3-14 bytes of deltas and a region, the request's or else the default. It
+  lasts at most 3600 s, and four zero bytes means refused. Readings are checked every 60 s and a
+  missing one counts as 0.
+- **Transport code 0 is unscoped**: the unscoped hop limit and a wildcard deny both apply to it.
+- `internal/node/server` is our side of all this, shared by every server node we run.

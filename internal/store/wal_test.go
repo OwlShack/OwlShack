@@ -169,7 +169,9 @@ func TestOpen_TheRewriteCopyStaysBesideTheDatabase(t *testing.T) {
 			}
 			fds, _ := os.ReadDir("/proc/self/fd")
 			for _, fd := range fds {
-				if l, err := os.Readlink("/proc/self/fd/" + fd.Name()); err == nil && strings.Contains(l, "etilqs_") {
+				// SQLite 3.54 opens it unnamed, which Linux shows as "#<inode> (deleted)"; older ones as etilqs_*.
+				l, err := os.Readlink("/proc/self/fd/" + fd.Name())
+				if err == nil && (strings.Contains(l, "etilqs_") || strings.HasPrefix(filepath.Base(l), "#")) {
 					seen[filepath.Dir(l)] = true
 				}
 			}

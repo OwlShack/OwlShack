@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   Battery,
-  CircleDashed,
   Clock,
   Copy,
   Inbox,
@@ -11,8 +10,6 @@ import {
   Network,
   Plus,
   RefreshCw,
-  RotateCcw,
-  Save,
   Send,
   Settings as SettingsIcon,
   Shield,
@@ -49,6 +46,15 @@ import {
 } from "@/components/ui/select";
 import { Field, TextField, SelectField, SwitchRow, PATH_HASH_SIZE_OPTIONS } from "@/components/ConfigFields";
 import { PositionPicker, round6 } from "@/components/PositionPicker";
+import { PeerListField, isRepeaterPeer } from "@/components/PeerPicker";
+import {
+  ClearStatsButton,
+  Empty,
+  PasswordField,
+  RefreshButton,
+  SectionSave,
+  TabToolbar,
+} from "@/components/NodeUI";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { Button } from "@/components/ui/button";
 import { HeaderButton } from "@/components/HeaderButton";
@@ -58,7 +64,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
@@ -75,6 +80,7 @@ import {
   type RepeaterNodeStats,
   type RepeaterAclEntry,
   type RepeaterRegion,
+  type RelayPeer,
 } from "@/lib/configApi";
 import { regionName } from "@/components/RegionSelect";
 import { NESTING_HINT } from "@/components/RegionTree";
@@ -323,69 +329,13 @@ export function RepeaterNodePage() {
               <TelemetryMapEditor node={repeaterNode} />
             </TabsContent>
             <TabsContent value="settings" className="mt-0">
-              <SettingsTab rep={rep} reload={reload} />
+              <SettingsTab rep={rep} reload={reload} peers={peers ?? []} />
             </TabsContent>
           </Tabs>
         </>
       )}
 
       <PeerDetailSheet {...sheetProps} companions={companions} />
-    </div>
-  );
-}
-
-function TabToolbar({
-  label,
-  count,
-  children,
-}: {
-  label: string;
-  count?: number;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <div className="flex items-baseline gap-3">
-        <span className="label-overline hidden sm:inline">{label}</span>
-        {count !== undefined && count > 0 && (
-          <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground/70 tabular-nums">
-            {count}
-          </span>
-        )}
-      </div>
-      <div className="flex items-center gap-2">{children}</div>
-    </div>
-  );
-}
-
-function RefreshButton({
-  spinning,
-  disabled,
-  onClick,
-}: {
-  spinning: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={onClick}
-      disabled={disabled}
-      className="rounded-none font-mono text-[10px] uppercase tracking-[0.12em]"
-    >
-      <RefreshCw className={cn("size-3", spinning && "animate-spin")} />
-      refresh
-    </Button>
-  );
-}
-
-function Empty({ text }: { text: string }) {
-  return (
-    <div className="flex flex-col items-center gap-2 py-10 text-muted-foreground">
-      <CircleDashed className="size-5" />
-      <span className="font-mono text-[11px] uppercase tracking-[0.12em]">{text}</span>
     </div>
   );
 }
@@ -402,9 +352,7 @@ function StatusTab({
   onRefresh: () => void;
 }) {
   const dash = "—";
-  const [confirmClear, setConfirmClear] = useState(false);
   const clearStats = async () => {
-    setConfirmClear(false);
     try {
       await configApi.clearRepeaterStats();
       toast.success("Stats reset");
@@ -416,28 +364,7 @@ function StatusTab({
   return (
     <div className="space-y-4">
       <TabToolbar label="live relay stats · auto-refreshes every 5s">
-        {confirmClear ? (
-          <div className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em]">
-            <span className="text-muted-foreground mr-1">Reset counters?</span>
-            <Button variant="destructive" size="xs" onClick={clearStats} className="font-mono uppercase tracking-widest">
-              yes
-            </Button>
-            <Button variant="ghost" size="xs" onClick={() => setConfirmClear(false)} className="font-mono uppercase tracking-widest">
-              no
-            </Button>
-          </div>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setConfirmClear(true)}
-            disabled={!running || !stats}
-            className="rounded-none font-mono text-[10px] uppercase tracking-[0.12em]"
-          >
-            <RotateCcw className="size-3" />
-            clear stats
-          </Button>
-        )}
+        <ClearStatsButton disabled={!running || !stats} onClear={clearStats} />
         <RefreshButton spinning={refreshing} disabled={!running} onClick={onRefresh} />
       </TabToolbar>
       {!stats ? (
@@ -478,6 +405,7 @@ function StatusTab({
           />
           <StatTile label="Pkts recv" value={`${stats.packetsReceived}`} />
           <StatTile label="Pkts relayed" value={`${stats.packetsForwarded}`} accent />
+          {stats.backupRelays != null && <StatTile label="Backup relays" value={`${stats.backupRelays}`} />}
           <StatTile label="Flood TX" value={`${stats.floodTx}`} />
           <StatTile label="Flood RX" value={`${stats.floodRx}`} />
           <StatTile label="Direct TX" value={`${stats.directTx}`} />
@@ -652,12 +580,12 @@ function AccessTab({
       </TabToolbar>
       <div className="panel divide-y divide-border">
         {acl.length === 0 ? (
-          <Empty text={running ? "no admin clients yet" : "node not running"} />
+          <Empty text={running ? "no clients yet" : "node not running"} />
         ) : (
           acl.map((c) => (
-            <div key={c.pubkey} className="px-4 py-3 flex items-center gap-3">
+            <div key={c.pubkey} className="px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
               <PeerAvatar name={c.name || c.pubkey.slice(0, 12)} size="sm" />
-              <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="min-w-0 flex-1 basis-40 space-y-0.5">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono text-sm">
                     {c.name || <span className="text-muted-foreground italic">unknown</span>}
@@ -671,12 +599,17 @@ function AccessTab({
                     <Shield className="size-2.5" />
                     {roleLabel(c.permission)}
                   </span>
+                  {c.saved ? null : (
+                    <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
+                      until restart
+                    </span>
+                  )}
                 </div>
                 <code className="font-mono text-[10px] text-muted-foreground/70 block truncate">
                   {c.pubkey.slice(0, 16)}…
                 </code>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="ml-auto flex items-center gap-2 shrink-0">
                 <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                   {c.lastSeen > 0 ? formatSecsAgo(Math.max(0, now - c.lastSeen)) : "—"}
                 </span>
@@ -719,8 +652,9 @@ function AccessTab({
         )}
       </div>
       <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground/60">
-        clients are added when they log in with the admin or guest password, or
-        granted here; a granted peer logs in without a password at its role.
+        clients are added when they log in, or granted here; a granted peer logs
+        in without a password at its role. guest and read-only password logins
+        last until a restart.
       </p>
 
       <AddAccessDialog
@@ -737,7 +671,7 @@ function AccessTab({
   );
 }
 
-function SettingsTab({ rep, reload }: { rep: ConfigRepeater; reload: () => void }) {
+function SettingsTab({ rep, reload, peers }: { rep: ConfigRepeater; reload: () => void; peers: PeerLike[] }) {
   const [saving, setSaving] = useState<"node" | "relay" | "admin" | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
   const [regionBusy, setRegionBusy] = useState(false);
@@ -764,9 +698,12 @@ function SettingsTab({ rep, reload }: { rep: ConfigRepeater; reload: () => void 
   const [rxDelay, setRxDelay] = useState("");
   const [multiAcks, setMultiAcks] = useState("");
   const [disableFwd, setDisableFwd] = useState(false);
+  const [relayPeers, setRelayPeers] = useState<RelayPeer[]>([]);
+  const [dedupeHold, setDedupeHold] = useState("");
   const [ownerInfo, setOwnerInfo] = useState("");
   const [adminPw, setAdminPw] = useState({ value: "", dirty: false });
   const [guestPw, setGuestPw] = useState({ value: "", dirty: false });
+  const [readOnlyPw, setReadOnlyPw] = useState({ value: "", dirty: false });
 
   useEffect(() => {
     setStored(rep.regions ?? []);
@@ -787,10 +724,13 @@ function SettingsTab({ rep, reload }: { rep: ConfigRepeater; reload: () => void 
     setRxDelay(rep.rxDelayBase != null ? String(rep.rxDelayBase) : "");
     setMultiAcks(rep.multiAcks != null ? String(rep.multiAcks) : "");
     setDisableFwd(rep.disableFwd ?? false);
+    setRelayPeers(rep.relayPeers ?? []);
+    setDedupeHold(rep.dedupeHold != null ? String(rep.dedupeHold) : "");
     setOwnerInfo(rep.ownerInfo);
     setPrivateKey("");
     setAdminPw({ value: "", dirty: false });
     setGuestPw({ value: "", dirty: false });
+    setReadOnlyPw({ value: "", dirty: false });
   }, [rep]);
 
   const num = (s: string): number | null => {
@@ -855,6 +795,8 @@ function SettingsTab({ rep, reload }: { rep: ConfigRepeater; reload: () => void 
           multiAcks: num(multiAcks),
           advertInterval: toSecs(advertInterval, 60),
           floodAdvertInterval: toSecs(floodAdvertInterval, 3600),
+          relayPeers,
+          dedupeHold: num(dedupeHold),
         }),
       "Relay policy saved",
     );
@@ -867,6 +809,7 @@ function SettingsTab({ rep, reload }: { rep: ConfigRepeater; reload: () => void 
           ownerInfo,
           ...(adminPw.dirty ? { adminPassword: adminPw.value } : {}),
           ...(guestPw.dirty ? { guestPassword: guestPw.value } : {}),
+          ...(readOnlyPw.dirty ? { readOnlyPassword: readOnlyPw.value } : {}),
         }),
       "Owner & access saved",
     );
@@ -1066,6 +1009,56 @@ function SettingsTab({ rep, reload }: { rep: ConfigRepeater; reload: () => void 
               hint="extra copies of relayed ACKs · firmware multi.acks"
             />
           </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+            <div className="lg:col-span-3">
+              <PeerListField
+                label="Ignore and dedupe"
+                values={relayPeers.map((p) => p.pubkey)}
+                onChange={(keys) =>
+                  setRelayPeers(
+                    keys.map((k) => relayPeers.find((p) => p.pubkey === k) ?? { pubkey: k, mode: "dedupe" }),
+                  )
+                }
+                peers={peers}
+                accept={isRepeaterPeer}
+                rowExtra={(key) => (
+                  <Select
+                    value={relayPeers.find((p) => p.pubkey === key)?.mode ?? "dedupe"}
+                    onValueChange={(v) =>
+                      setRelayPeers(
+                        relayPeers.map((p) => (p.pubkey === key ? { ...p, mode: v as RelayPeer["mode"] } : p)),
+                      )
+                    }
+                  >
+                    <SelectTrigger className="rounded-none font-mono text-[10px] uppercase tracking-widest h-7 w-28 border-border bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-none font-mono text-xs">
+                      <SelectItem value="dedupe" className="rounded-none font-mono text-xs">
+                        Dedupe
+                      </SelectItem>
+                      <SelectItem value="ignore" className="rounded-none font-mono text-xs">
+                        Ignore
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+                addLabel="Add repeater"
+                emptyHint="none · every flood is relayed as usual"
+                hint="ignore: do not relay packets from the listed repeater · dedupe: the same as ignore, and do not relay a packet from another node if the listed repeater relayed that packet · the match uses the hash of the last hop · set dedupe on one side only: if two repeaters list each other as dedupe, both relay"
+                dialogTitle="Add a relay peer"
+                dialogDescription="A repeater near this one whose relays should not be repeated. It starts as dedupe."
+                idPrefix="relay-peer"
+              />
+            </div>
+            <TextField
+              label="Dedupe hold"
+              value={dedupeHold}
+              onChange={setDedupeHold}
+              placeholder="4"
+              hint="airtimes to wait for the dedupe repeater · 4-20 · if the txdelay of the dedupe repeater × 5 + 1 is more than 4, use that result"
+            />
+          </div>
           <SectionSave busy={saving === "relay"} disabled={saving !== null} onClick={saveRelay} />
         </div>
       </section>
@@ -1150,6 +1143,21 @@ function SettingsTab({ rep, reload }: { rep: ConfigRepeater; reload: () => void 
             state={guestPw}
             onState={setGuestPw}
           />
+          <PasswordField
+            label="Read-only password"
+            isSet={rep.readOnlyPasswordSet}
+            state={readOnlyPw}
+            onState={setReadOnlyPw}
+          />
+          {rep.passwordsMatch ? (
+            <div className="sm:col-span-2 flex items-start gap-2 border border-warning/40 bg-warning/5 px-3 py-2 font-mono text-[11px] text-warning">
+              <AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
+              <span>
+                Two of these passwords are the same, so a login with it gets the
+                stronger role. Change one of them.
+              </span>
+            </div>
+          ) : null}
           <div className="sm:col-span-2">
             <SectionSave busy={saving === "admin"} disabled={saving !== null} onClick={saveAdmin} />
           </div>
@@ -1177,74 +1185,6 @@ function SettingsTab({ rep, reload }: { rep: ConfigRepeater; reload: () => void 
         </div>
       </section>
     </div>
-  );
-}
-
-function SectionSave({
-  busy,
-  disabled,
-  onClick,
-}: {
-  busy: boolean;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <div className="flex justify-end">
-      <Button
-        size="sm"
-        onClick={onClick}
-        disabled={disabled}
-        className="rounded-none font-mono text-[11px] uppercase tracking-[0.12em]"
-      >
-        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-        save
-      </Button>
-    </div>
-  );
-}
-
-type PwState = { value: string; dirty: boolean };
-
-// Empty + untouched = keep; typed = set; explicit clear = remove.
-function PasswordField({
-  label,
-  isSet,
-  state,
-  onState,
-}: {
-  label: string;
-  isSet: boolean;
-  state: PwState;
-  onState: (s: PwState) => void;
-}) {
-  const willClear = state.dirty && state.value === "";
-  const hint = willClear
-    ? "will be removed on save"
-    : isSet
-      ? "leave blank to keep the current password"
-      : "optional";
-  return (
-    <Field label={label} hint={hint}>
-      <div className="flex items-center gap-2">
-        <Input
-          type="password"
-          value={state.value}
-          onChange={(e) => onState({ value: e.target.value, dirty: true })}
-          placeholder={isSet ? "•••••• set" : "none"}
-          className="h-9 font-mono text-base md:text-sm rounded-none border-border bg-background"
-        />
-        {isSet && !willClear && (
-          <button
-            type="button"
-            onClick={() => onState({ value: "", dirty: true })}
-            className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-muted-foreground hover:text-destructive"
-          >
-            clear
-          </button>
-        )}
-      </div>
-    </Field>
   );
 }
 

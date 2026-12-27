@@ -72,6 +72,12 @@ func or[T any](p, d *T) *T {
 	return d
 }
 
+// openhopOverNetwork is the one connection that sends the modem token.
+func openhopOverNetwork(conn string) bool {
+	scheme, _, _ := config.ParseConnection(conn)
+	return scheme == "openhop" && !config.OpenhopSerial(conn)
+}
+
 func (b *backend) SaveSettings(ctx context.Context, in api.SettingsInput) error {
 	if in.PacketRetentionDays == nil {
 		return errors.New("packetRetentionDays is required")
@@ -95,6 +101,9 @@ func (b *backend) SaveSettings(ctx context.Context, in api.SettingsInput) error 
 			prevKey := rows.settings.MapTileKey
 			prevToken := rows.settings.ModemToken
 			prevBoard := rows.settings.SPIBoard
+			if in.ModemToken == nil && strDeref(prevToken) != "" && openhopOverNetwork(strDeref(conn)) && strDeref(conn) != strDeref(rows.settings.Connection) {
+				return api.Invalid(errors.New("the modem's address changed, so enter its token again, or send a blank one if it has none"))
+			}
 			row = store.Settings{
 				LogLevel:            in.LogLevel,
 				ConnectionType:      ct,
@@ -117,6 +126,9 @@ func (b *backend) SaveSettings(ctx context.Context, in api.SettingsInput) error 
 				SetupComplete:       setup,
 				FloodRegions:        rows.settings.FloodRegions, // their own endpoint
 				FloodScope:          rows.settings.FloodScope,
+				KissTuning:          rows.settings.KissTuning,   // their own endpoint
+				AllowedHosts:        rows.settings.AllowedHosts, // their own endpoint
+				EmbedSites:          rows.settings.EmbedSites,   // their own endpoint
 			}
 			rows.settings = &row
 			return nil
@@ -198,6 +210,32 @@ func (b *backend) SaveFloodRegions(ctx context.Context, in api.FloodRegionsInput
 			row = *rows.settings
 			row.FloodRegions = *in.Regions
 			row.FloodScope = in.FloodScope
+			rows.settings = &row
+			return nil
+		},
+		func(st *store.Store) error { return st.Settings.Set(ctx, &row) },
+	)
+}
+
+func (b *backend) SaveAllowedHosts(ctx context.Context, in api.AllowedHostsInput) error {
+	var row store.Settings
+	return b.configMutate(ctx,
+		func(rows *configRows) error {
+			row = *rows.settings
+			row.AllowedHosts = *in.Hosts
+			rows.settings = &row
+			return nil
+		},
+		func(st *store.Store) error { return st.Settings.Set(ctx, &row) },
+	)
+}
+
+func (b *backend) SaveEmbedSites(ctx context.Context, in api.EmbedSitesInput) error {
+	var row store.Settings
+	return b.configMutate(ctx,
+		func(rows *configRows) error {
+			row = *rows.settings
+			row.EmbedSites = *in.Sites
 			rows.settings = &row
 			return nil
 		},
@@ -305,13 +343,18 @@ func (b *backend) SaveBroker(ctx context.Context, in api.BrokerInput) (int64, er
 				Username: in.Username, Path: in.Path, Audience: in.Audience,
 			}
 			switch {
+			case in.AuthType != "basic": // the only one with a password; one left stored could follow a later change of address
 			case in.Password != nil:
 				row.Password = *in.Password
 			case in.ID != 0:
 				for _, x := range rows.brokers {
-					if x.ID == in.ID {
-						row.Password = x.Password
+					if x.ID != in.ID {
+						continue
 					}
+					if x.Password != "" && (!strings.EqualFold(x.Host, in.Host) || x.Port != in.Port || x.TLSEnabled && !in.TLSEnabled) {
+						return api.Invalid(errors.New("the broker's address or TLS changed, so enter its password again"))
+					}
+					row.Password = x.Password
 				}
 			}
 			if in.ID == 0 {
@@ -635,6 +678,9 @@ func (b *backend) CreateRepeater(ctx context.Context, in api.RepeaterCreateInput
 	if strings.TrimSpace(in.AdminPassword) == "" {
 		return errors.New("admin password is required: a blank one grants admin to any node in range")
 	}
+	if err := checkPasswords(password{"admin password", in.AdminPassword, true}); err != nil {
+		return err
+	}
 
 	var row store.Repeater
 	return b.configMutate(ctx,
@@ -701,6 +747,9 @@ func (b *backend) UpdateRepeaterNode(ctx context.Context, in api.RepeaterNodeInp
 
 // UpdateRepeaterRelay edits the Relay-policy section.
 func (b *backend) UpdateRepeaterRelay(ctx context.Context, in api.RepeaterRelayInput) error {
+	if in.RelayPeers == nil {
+		return errors.New("relayPeers is required: send [] for no relay peers")
+	}
 	return b.mutateRepeater(ctx, func(r *store.Repeater) error {
 		r.DisableFwd = in.DisableFwd
 		r.FloodMax = in.FloodMax
@@ -714,6 +763,8 @@ func (b *backend) UpdateRepeaterRelay(ctx context.Context, in api.RepeaterRelayI
 		r.MultiAcks = in.MultiAcks
 		r.AdvertInterval = in.AdvertInterval
 		r.FloodAdvertInterval = in.FloodAdvertInterval
+		r.RelayPeers = *in.RelayPeers
+		r.DedupeHold = in.DedupeHold
 		return nil
 	})
 }
@@ -730,8 +781,40 @@ func (b *backend) UpdateRepeaterAdmin(ctx context.Context, in api.RepeaterAdminI
 		r.OwnerInfo = in.OwnerInfo
 		r.AdminPassword = keepSecret(in.AdminPassword, r.AdminPassword)
 		r.GuestPassword = keepSecret(in.GuestPassword, r.GuestPassword)
-		return nil
+		r.ReadOnlyPassword = keepSecret(in.ReadOnlyPassword, r.ReadOnlyPassword)
+		return checkPasswords(
+			password{"admin password", r.AdminPassword, in.AdminPassword != nil},
+			password{"guest password", r.GuestPassword, in.GuestPassword != nil},
+			password{"read-only password", r.ReadOnlyPassword, in.ReadOnlyPassword != nil},
+		)
 	})
+}
+
+// maxPasswordLen is the firmware's char password[16]: a login can't carry a longer one.
+const maxPasswordLen = 15
+
+// password is one of a server node's login passwords; changed is false for one the save leaves alone.
+type password struct {
+	name, value string
+	changed     bool
+}
+
+// checkPasswords is the firmware's rule that a login's password says which role it gets. Only a changed one is checked, so a pair saved before the rule never blocks another change.
+func checkPasswords(all ...password) error {
+	for i, p := range all {
+		if !p.changed || p.value == "" {
+			continue
+		}
+		if len(p.value) > maxPasswordLen {
+			return fmt.Errorf("%s is %d bytes, and a login carries at most %d", p.name, len(p.value), maxPasswordLen)
+		}
+		for j, other := range all {
+			if i != j && p.value == other.value {
+				return fmt.Errorf("%s must differ from the %s", p.name, other.name)
+			}
+		}
+	}
+	return nil
 }
 
 // SetRepeaterFloodScope is `region default`: the scope names one of its regions, whose flood it allows, or everywhere.

@@ -170,6 +170,10 @@ timestamp; it refuses to go backwards).
 
 **Contact detail primary action is per type** (`ContactDetailPage`): REPEATER → *Manage* (the repeater management route); CHAT and ROOM → *Message* (a room's chat *is* its `dm:` thread); SENSOR → no button. Sensor firmware (`SensorMesh::onPeerDataRecv`) treats an inbound TXT_MSG only as a CLI command and only from an admin, and its own outbound text is `sendAlert` notifications — there is no chat to open; its telemetry panel is on the page. When a sensor management page exists it slots in as *Manage* the way repeaters do.
 
+**Two kinds of room.** `/rooms` (`RoomsPage`, `RoomDetailPage`) is the rooms this node *hosts*, worded "hosted" or "you run"; `/companions/:ref/rooms/:pubkey` manages a remote room server a companion *joined*. In a hosted room each Settings section PUTs the whole room with only its own fields changed (`roomInput`), so the other sections keep their unsaved edits. The role picker leaves out Read only: the firmware lets that role post, and only a guest can't.
+
+**Chat pieces are shared.** `ChatGroup`, `chatBubbleClass` and `MessageText` draw both the companion chat and a hosted room's posts; `NodeUI` holds the toolbar, password field and save button of the pages for nodes we run.
+
 **Threads list filters out repeaters.** `isRepeater` conversations (set by `routes_conversations.go` from contact metadata or peer type) are managed on the dedicated `RepeatersListPage` instead.
 
 **Public is always pinned to the top** of the threads list regardless of sort mode (`recent` / `name` / `unread`).

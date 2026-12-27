@@ -223,6 +223,7 @@ func parseHTTP(spec Spec, needValues bool) (*httpSource, error) {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
 			}
+			req.Header.Del("Referer") // Go fills it with the last address, key and all
 			if keyHeader != "" && req.URL.Host != via[0].URL.Host {
 				req.Header.Del(keyHeader)
 			}
