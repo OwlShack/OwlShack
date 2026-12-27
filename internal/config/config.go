@@ -107,6 +107,10 @@ type Config struct {
 
 	// Web UI
 	ListenAddr *string `json:"listenAddr" yaml:"listenAddr" toml:"listenAddr"`
+	// AllowedHosts are the names besides IP addresses and local ones the web UI may be reached by, such as a proxy's domain.
+	AllowedHosts []string `json:"allowedHosts,omitempty" yaml:"allowedHosts,omitempty" toml:"allowedHosts,omitempty"`
+	// EmbedSites are the other sites that may show the web UI in a frame, such as a Home Assistant dashboard; none may unless listed.
+	EmbedSites []string `json:"embedSites,omitempty" yaml:"embedSites,omitempty" toml:"embedSites,omitempty"`
 	// MapProvider is the basemap, one of MapProviders; nil takes CARTO when MapTileKey is set, else OpenStreetMap.
 	MapProvider *string `json:"mapProvider,omitempty" yaml:"mapProvider,omitempty" toml:"mapProvider,omitempty"`
 	// MapDarkStyle is how OSM is recoloured in dark mode, one of MapDarkStyles; nil is original.

@@ -490,6 +490,10 @@ func (c *Companion) registerPacketHandlers() {
 			}
 			return
 		case meshcore.TxtTypeSignedPlain:
+			if !c.takesPostsFrom(senderPubKeyHex, senderIsContact) {
+				c.log.Debug("room post from a node we haven't joined ignored", "from", senderPubKeyHex[:12])
+				return
+			}
 			c.handleRoomPush(pkt, senderPubKey, senderPubKeyHex, sharedSecret, plaintext, dm)
 			return
 		case meshcore.TxtTypePlain:
@@ -904,4 +908,9 @@ func (c *Companion) handleAdvert(pkt *meshcore.Packet) {
 			})
 		}
 	})
+}
+
+// takesPostsFrom is the firmware's rule that room posts come from contacts; a room joined without being saved counts here too.
+func (c *Companion) takesPostsFrom(pubkeyHex string, isContact bool) bool {
+	return isContact || c.repeaters.Session(pubkeyHex) != nil
 }

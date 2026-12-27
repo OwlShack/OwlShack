@@ -183,3 +183,15 @@ func TestTelemetryPush_Broadcast(t *testing.T) {
 		t.Errorf("push broadcast = %+v", got)
 	}
 }
+
+// A stranger's room post would skip the DM policy, so only a contact or a joined room may send one.
+func TestTakesPostsFrom(t *testing.T) {
+	c, _, _, room := scopeCompanion(t)
+	pk := hex.EncodeToString(room.PublicKeyBytes())
+	if c.takesPostsFrom(pk, false) {
+		t.Error("a stranger's room post was taken")
+	}
+	if !c.takesPostsFrom(pk, true) {
+		t.Error("a contact's room post was refused")
+	}
+}

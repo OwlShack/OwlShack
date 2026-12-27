@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { PATH_HASH_SIZE_OPTIONS, TextField, SelectField } from "@/components/ConfigFields";
-import { BACKEND_LABELS, backendFor, ConnectionFields, connectionSummary, useSerialPorts } from "@/components/ConnectionFields";
+import { BACKEND_LABELS, backendFor, ConnectionFields, connectionSummary, modemTokenInput, savedTokenKept, useSerialPorts } from "@/components/ConnectionFields";
 import { RadioPresetSelect } from "@/components/RadioPresetSelect";
 import { PositionPicker } from "@/components/PositionPicker";
 import { toast } from "sonner";
@@ -166,7 +166,7 @@ export function SetupWizard({
         pathHashSize: parseInt(pathHashSize, 10) || 1,
         dutyCycle: settings.dutyCycle,
         packetRetentionDays: settings.packetRetentionDays,
-        ...(modemToken !== "" ? { modemToken } : {}),
+        ...modemTokenInput(modemToken, connection, settings.connection),
         setupComplete: true,
       });
       // Writes are validated and reloaded server-side before returning, so the re-fetched config already gates this wizard away.
@@ -237,7 +237,7 @@ export function SetupWizard({
                   boards={boards}
                   modemToken={modemToken}
                   setModemToken={setModemToken}
-                  modemTokenSet={settings.modemTokenSet}
+                  modemTokenSet={savedTokenKept(settings.modemTokenSet, connection, settings.connection)}
                 />
               </div>
             </div>
@@ -386,7 +386,7 @@ export function SetupWizard({
         {step === "review" && (
           <div className="space-y-4">
             <div className="border border-border bg-card divide-y divide-border font-mono text-xs">
-              {connectionSummary(connectionType, connection, baudRate, spiBoard, boards, ports, modemToken !== "" || settings.modemTokenSet).map(
+              {connectionSummary(connectionType, connection, baudRate, spiBoard, boards, ports, modemToken !== "" || savedTokenKept(settings.modemTokenSet, connection, settings.connection)).map(
                 (row) => (
                   <div key={row.label} className="flex justify-between gap-4 px-3 py-2">
                     <span className="shrink-0 text-muted-foreground uppercase tracking-[0.08em]">

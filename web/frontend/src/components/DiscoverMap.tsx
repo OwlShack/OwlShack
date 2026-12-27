@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
-import { labelMarker, themeTileLayer, useThemeTiles } from "@/lib/leaflet";
+import { labelMarker, textNode, themeTileLayer, useThemeTiles } from "@/lib/leaflet";
 import { snrFill } from "@/components/SignalStrength";
 import { drawLink, LINK_STAGGER } from "@/lib/mapLinks";
 import { cn } from "@/lib/utils";
@@ -87,7 +87,7 @@ export function DiscoverMap({
     nodes.forEach((n) => {
       labelMarker(L.marker([n.lat, n.lon], { icon: dotIcon(snrFill(n.snr)) }).addTo(layer), n.name || "unknown")
         .bindTooltip(
-          `${n.name || "unknown"} · we hear ${n.snr.toFixed(2)} dB · they hear ${n.reportedSnr.toFixed(2)} dB`,
+          textNode(`${n.name || "unknown"} · we hear ${n.snr.toFixed(2)} dB · they hear ${n.reportedSnr.toFixed(2)} dB`),
         )
         .on("click", () => onSelect(n.pubkey));
     });

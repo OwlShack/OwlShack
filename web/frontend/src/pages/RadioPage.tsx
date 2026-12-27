@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { LoadErrorAlert } from "@/components/LoadErrorAlert";
 import { SectionTitle } from "@/components/SectionTitle";
 import { PATH_HASH_SIZE_OPTIONS, SelectField, TextField } from "@/components/ConfigFields";
-import { BACKEND_LABELS, backendFor, ConnectionFields } from "@/components/ConnectionFields";
+import { BACKEND_LABELS, backendFor, ConnectionFields, modemTokenInput, savedTokenKept } from "@/components/ConnectionFields";
 import { RadioPresetSelect } from "@/components/RadioPresetSelect";
 import { BackupPanel } from "@/components/BackupPanel";
 import { HeaderButton } from "@/components/HeaderButton";
@@ -14,6 +14,7 @@ import { useApiObject } from "@/hooks/useApiObject";
 import { setTiles, type MapDarkStyle, type MapProvider } from "@/lib/leaflet";
 import { configApi, type FloodRegion, type FloodScope, type Settings, type SpiBoard } from "@/lib/configApi";
 import { FloodRegionsSection } from "@/components/FloodRegionsSection";
+import { AllowedHostsSection, EmbedSitesSection } from "@/components/AddressSections";
 import { ModemTuningSection } from "@/components/ModemTuningSection";
 
 const BANDWIDTHS = [7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500];
@@ -122,8 +123,7 @@ export function RadioPage() {
         mapProvider,
         mapDarkStyle,
         mapTileKey: mapTileKey.trim(), // "" clears
-        // Only send a token when one was typed; blank keeps the stored secret.
-        ...(modemToken !== "" ? { modemToken } : {}),
+        ...modemTokenInput(modemToken, connection, settings.connection),
         pathHashSize: parseInt(pathHashSize, 10) || 1,
         dutyCycle: dutyCycle.trim() === "" ? null : Number(dutyCycle),
         logLevel: logLevel || null,
@@ -187,7 +187,7 @@ export function RadioPage() {
                 boards={boards}
                 modemToken={modemToken}
                 setModemToken={setModemToken}
-                modemTokenSet={settings?.modemTokenSet ?? false}
+                modemTokenSet={savedTokenKept(settings?.modemTokenSet ?? false, connection, settings?.connection ?? null)}
               />
             </div>
           </section>
@@ -358,6 +358,10 @@ export function RadioPage() {
               ) : null}
             </div>
           </section>
+
+          <AllowedHostsSection saved={settings.allowedHosts} />
+
+          <EmbedSitesSection saved={settings.embedSites} />
 
           <BackupPanel />
         </>

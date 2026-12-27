@@ -14,7 +14,9 @@ whole-document fetch or PUT** — the old `GET/PUT /api/config` (and
 `hooks/useConfig.ts`) were removed because the GET shipped every secret to the
 browser. Read DTOs are **secret-redacted** (`privateKeySet` / `passwordSet` /
 `modemTokenSet` booleans); a write **omits** a secret field to keep the stored
-value, sends it to set, sends `""` to clear. The openHop modem token is one of
+value, sends it to set, sends `""` to clear. A kept broker password or modem
+token never follows a change of address: omitting it then is a 422, and a
+broker whose auth type isn't `basic` stores no password. The openHop modem token is one of
 these: it lives in `settings.modem_token`, never inside the connection string,
 because `GET /api/config/settings` returns that string in full.
 
@@ -29,6 +31,22 @@ rename/key-rotation keeps the row's id. Reloads are diff-based
 sessions intact, no re-advert; log-level changes apply with zero restarts. A
 radio/connection change still restarts everything (modem reconnect);
 `listenAddr` needs a process restart.
+
+- **Allowed hosts** (`settings.allowed_hosts`, `internal/api/allowed_hosts.go`)
+  stop DNS rebinding: a site that points its own domain at this machine is
+  same-origin to a browser, so every request for a `Host` we don't know is a 403,
+  the WebSocket included. IP addresses, names with no dot and local suffixes
+  (`.local`, `.lan`, `.home.arpa` and so on) always pass; anything else must be in
+  the list or in the `ALLOWED_HOSTS` environment variable, which is there for an
+  install only reachable through a proxy. It is read per request, so a save applies
+  at once, and a save that would drop the name in use is refused.
+- **Embed sites** (`settings.embed_sites`, `internal/api/embed_sites.go`) are the
+  origins that may show the UI in a frame, sent as the page's `frame-ancestors`
+  policy. Only OwlShack itself may by default, which stops clickjacking. A save
+  applies from the next page load.
+- **Saved remote passwords never leave the server.** A contact read carries
+  `repeaterPasswordSet` and `roomPasswordSet` instead, and the logins take
+  `{ "useSaved": true }` in place of `password`.
 
 - **Rooms we host** (`rooms`, `internal/app/rooms.go`) are config like the
   repeater, but there can be several, matched on reload by row id. Regions,
@@ -473,7 +491,9 @@ without hand-copying `meshcore.db`. UI is `BackupWizard` (opened from
 - **Import sniffs the upload**: the `SQLite format 3\0` magic means a backup
   (staged); anything else goes through `importConfigFile`, so an operator can
   also bring an old `.toml`/`.yaml`/`.json` config across through the UI. The
-  filename only picks the parser.
+  filename only picks the parser. An upload never reads key files, and any
+  import adds to `allowedHosts` rather than replacing it, so it can't lock out
+  whoever is importing.
 - **A backup carries secrets** — channel keys, broker credentials, saved
   repeater passwords — so the export sets `Cache-Control: no-store` and both
   the wizard and the panel say so.
@@ -659,6 +679,8 @@ GET  /api/config/settings                                    (radio/connection/l
 PUT  /api/config/settings
 PUT  /api/config/repeater/scope                              { floodScope }   (everywhere or one of its regions; allows flood on it, as `region default`)
 PUT  /api/config/repeater/home                               { region }       ("*" for none; a label, as `region home`)
+PUT  /api/config/allowed-hosts                               { hosts: [name] }   (the whole list; bare lower-case names)
+PUT  /api/config/embed-sites                                 { sites: [origin] }   (the whole list; scheme://host[:port], [] for none)
 PUT  /api/config/regions                                     { regions: [{name, parent}], floodScope }   (the list and default together; both required, every parent too)
 GET|POST /api/discover/regions                               (Discover nearby: POST starts or joins a run, 503 without a companion; poll GET for phase listening|asking|done)
 GET|POST /api/config/rooms                                   (POST { name, adminPassword, guestPassword, allowReadOnly, privateKey? }; guestPassword "" lets anyone post)

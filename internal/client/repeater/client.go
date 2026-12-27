@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -121,7 +122,7 @@ type Client struct {
 	pendingLogins []*pendingLogin
 
 	cliMu      sync.Mutex
-	cliPending map[string]chan string
+	cliPending map[string]pendingCLI
 
 	subsMu   sync.Mutex
 	subs     map[uint32]Subscription // by the push tag the sensor sends
@@ -140,7 +141,7 @@ func NewClient(n *node.Node, st *store.Store, companionID int64, log *slog.Logge
 		stats:       stats,
 		sessions:    make(map[string]*Session),
 		pending:     make(map[uint32]*pendingRequest),
-		cliPending:  make(map[string]chan string),
+		cliPending:  make(map[string]pendingCLI),
 		subs:        make(map[uint32]Subscription),
 		problems:    make(map[string]PushProblem),
 	}
@@ -186,13 +187,13 @@ func routeForPeer(path []byte, routeHashSize, bytesPerHop uint8) (routeType byte
 func (rm *Client) Session(pubkeyHex string) *Session {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	return rm.sessions[pubkeyHex]
+	return rm.sessions[strings.ToLower(pubkeyHex)]
 }
 
 func (rm *Client) Logout(pubkeyHex string) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	delete(rm.sessions, pubkeyHex)
+	delete(rm.sessions, strings.ToLower(pubkeyHex))
 }
 
 // sendBinaryRequest prepends the tag, placing body at offset 4, and returns the response without its tag.
@@ -213,7 +214,7 @@ func (rm *Client) sendBinaryRequest(pubkeyHex string, body []byte, timeout time.
 	}
 
 	rm.mu.Lock()
-	sess := rm.sessions[pubkeyHex]
+	sess := rm.sessions[strings.ToLower(pubkeyHex)]
 	rm.mu.Unlock()
 	if sess == nil || sess.sharedSecret == nil {
 		return nil, fmt.Errorf("%w to this repeater", ErrNotLoggedIn)

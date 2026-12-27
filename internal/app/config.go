@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/OwlShack/OwlShack/internal/config"
 	"github.com/OwlShack/OwlShack/internal/store"
@@ -25,7 +26,7 @@ func loadConfigFromDB(ctx context.Context, db *store.Store) (*config.Config, err
 // resolveConfig imports and overwrites from an explicit -config flag; otherwise the database wins.
 func resolveConfig(ctx context.Context, db *store.Store, importPath string) (*config.Config, error) {
 	if importPath != "" {
-		return importConfigFile(ctx, db, importPath)
+		return importConfigFile(ctx, db, importPath, false)
 	}
 	cfg, err := initConfigTables(ctx, db)
 	if err != nil {
@@ -98,13 +99,34 @@ func mintMissingKeys(ctx context.Context, db *store.Store, cfg *config.Config) e
 	return nil
 }
 
-func importConfigFile(ctx context.Context, db *store.Store, path string) (*config.Config, error) {
+// importConfigFile reads a config file into the tables. An uploaded one may not name key files, which would have it read this host's files.
+func importConfigFile(ctx context.Context, db *store.Store, path string, uploaded bool) (*config.Config, error) {
 	cfg, resolved, err := config.LoadFromPath(path)
 	if err != nil {
 		return nil, err
 	}
-	if err := cfg.MigrateKeyFiles(filepath.Dir(resolved)); err != nil {
+	if uploaded {
+		for _, c := range cfg.Companions {
+			if c.KeyFile != "" && c.PrivateKey == "" {
+				return nil, fmt.Errorf("companion %q: keyFile can't be used in an uploaded file, so put the key itself in privateKey", c.Name)
+			}
+		}
+	}
+	// Even an unnamed key file is looked for, under the companion's name, which could point anywhere.
+	if !uploaded {
+		if err := cfg.MigrateKeyFiles(filepath.Dir(resolved)); err != nil {
+			return nil, err
+		}
+	}
+	// An import adds web addresses but never removes one, which could lock out whoever is importing.
+	hosts, err := db.Settings.AllowedHosts(ctx)
+	if err != nil {
 		return nil, err
+	}
+	for _, h := range hosts {
+		if !slices.Contains(cfg.AllowedHosts, h) {
+			cfg.AllowedHosts = append(cfg.AllowedHosts, h)
+		}
 	}
 	if err := cfg.EnsureNodeKeys(); err != nil {
 		return nil, err

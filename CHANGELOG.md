@@ -57,6 +57,25 @@ top until tagged.
 
 ### Fixed
 
+- **Security: a website you visit can no longer change your OwlShack.** A page open in the same
+  browser could send it commands, or import a config file, without you knowing. That includes a
+  website that disguises itself as your OwlShack by pointing its own name at it, or hides OwlShack in
+  its own page to trick you into clicking it.
+- **Security: saved repeater, sensor and room passwords are no longer sent to the web page.** It
+  shows only that one is saved. Leave the password blank to log in with the saved one, or type a new
+  one to replace it.
+- **Security: a node's name can no longer run code in the web page.** A name made for it could do so
+  when you pointed at the node on the Discover map or the map's connections.
+- **Security: a repeater with no admin password no longer gives admin to anyone who logs in with a
+  blank one.** This only affected repeaters set up from a config file that left it out.
+- **Security: room posts are only taken from your contacts and the rooms you have joined.** Anyone
+  else could use one to get a message past your direct message policy.
+- **Security: a saved sensor or MQTT password, or openHop token, is never sent to a different
+  server.** Change the address, or turn a broker's TLS off, and you are asked for it again.
+- **Security: only the node you sent a command to can answer it.**
+- **Security: the database can only be read by the account OwlShack runs as**, and passwords you
+  set on a remote node no longer appear in the debug log.
+- **The repeater's neighbour list is kept to the latest 256.**
 - **Choosing a different SPI board or openHop token now takes effect when you save it.** On its own,
   the change used to wait for the next restart.
 - **Monitoring no longer misses a repeater because another repeater was still passing on its login
@@ -82,9 +101,29 @@ top until tagged.
 - **On SPI radios, Radio Health now shows dropped receive packets as Queue full (oldest).** The
   radio makes room by discarding the oldest waiting packet, never the new one, so the count used
   to sit under the wrong tile.
+- **A board you reflash to a new role is monitored as what it is now.** A repeater turned into a
+  sensor, or the other way round, could still be polled as its old role and show as not answering
+  until its clock was set or OwlShack restarted. A new name could be missed in the same way.
 
 ### Upgrading
 
+- **If you open OwlShack by your own domain name, such as through a proxy, Cloudflare or Tailscale,
+  add the name or it will be refused.** Start OwlShack with `ALLOWED_HOSTS=owl.example.com`
+  (separate several with commas), or open it by its IP address and add the name in Settings under
+  Web addresses. IP addresses and local names such as `localhost`, `owlshack` and `pi.local` work
+  as before.
+- **If you show OwlShack inside another page, such as a Home Assistant dashboard, add that page's
+  address in Settings under Embedding**, or it will stop showing there.
+- **If a script of yours reads `repeaterPassword` or `roomPassword` from a contact, they are gone.**
+  Use `repeaterPasswordSet` and `roomPasswordSet`, and send `{"useSaved": true}` to log in with the
+  saved one.
+- **If your repeater came from a config file with no `adminPassword`, set one in its Settings** to
+  log in to it as an admin over the mesh. Everyone saved as an admin on it is removed, as anyone
+  could have become one. If you set a password later on, check the repeater's Access list for
+  admins you don't know.
+- **If another account on the computer reads or backs up `meshcore.db`, run that as OwlShack's own
+  account**, as other accounts can no longer read it.
+- **A config file imported from the web page can't use `keyFile`.** Put the key in `privateKey`.
 - **If a monitor watches `inboundDroppedNew` from `/api/health` on an SPI radio, point it at
   `inboundDroppedOldest`.** `inboundDroppedNew` is now left out on SPI radios, so a monitor still
   watching it would never fire again. KISS and openHop radios still report `inboundDroppedNew`.

@@ -21,21 +21,34 @@ import (
 )
 
 type contactJSON struct {
-	PeerPubKey      string                `json:"peerPubkey"`
-	Name            string                `json:"name"`
-	Type            string                `json:"type"`
-	Lat             int32                 `json:"lat"`
-	Lon             int32                 `json:"lon"`
-	Feat1           uint16                `json:"feat1"`
-	Feat2           uint16                `json:"feat2"`
-	OutPath         *string               `json:"outPath"` // null = unknown (flood), "" = direct
-	OutPathHashSize uint8                 `json:"outPathHashSize"`
-	PathHashSize    uint8                 `json:"pathHashSize"` // bytes per hop for everything sent
-	LastSeen        string                `json:"lastSeen,omitempty"`
-	LastAdvertTS    uint32                `json:"lastAdvertTs"`
-	AddedAt         string                `json:"addedAt"`
-	Metadata        store.ContactMetadata `json:"metadata"`
-	FloodScope      string                `json:"floodScope"`
+	PeerPubKey      string              `json:"peerPubkey"`
+	Name            string              `json:"name"`
+	Type            string              `json:"type"`
+	Lat             int32               `json:"lat"`
+	Lon             int32               `json:"lon"`
+	Feat1           uint16              `json:"feat1"`
+	Feat2           uint16              `json:"feat2"`
+	OutPath         *string             `json:"outPath"` // null = unknown (flood), "" = direct
+	OutPathHashSize uint8               `json:"outPathHashSize"`
+	PathHashSize    uint8               `json:"pathHashSize"` // bytes per hop for everything sent
+	LastSeen        string              `json:"lastSeen,omitempty"`
+	LastAdvertTS    uint32              `json:"lastAdvertTs"`
+	AddedAt         string              `json:"addedAt"`
+	Metadata        contactMetadataJSON `json:"metadata"`
+	FloodScope      string              `json:"floodScope"`
+}
+
+// contactMetadataJSON says only whether a password is saved; the passwords themselves never leave the server.
+type contactMetadataJSON struct {
+	store.ContactMetadata
+	RepeaterPasswordSet bool `json:"repeaterPasswordSet"`
+	RoomPasswordSet     bool `json:"roomPasswordSet"`
+}
+
+func redactMetadata(m store.ContactMetadata) contactMetadataJSON {
+	out := contactMetadataJSON{ContactMetadata: m, RepeaterPasswordSet: m.RepeaterPassword != "", RoomPasswordSet: m.RoomPassword != ""}
+	out.RepeaterPassword, out.RoomPassword = "", ""
+	return out
 }
 
 // contactToJSON serializes a contact's own cached record, independent of discovered_peers.
@@ -58,7 +71,7 @@ func (s *Server) contactToJSON(c *store.Contact) contactJSON {
 		LastSeen:        lastSeen,
 		LastAdvertTS:    c.LastAdvertTS,
 		AddedAt:         c.AddedAt.UTC().Format(time.RFC3339),
-		Metadata:        c.Metadata,
+		Metadata:        redactMetadata(c.Metadata),
 		FloodScope:      c.FloodScope,
 	}
 }

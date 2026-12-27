@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -68,6 +69,19 @@ func applyListenEnvOverrides(addr string) string {
 	return overridden
 }
 
+// keepPrivate takes other users' access off the database and its copies, which older versions left readable.
+func keepPrivate(path string) {
+	files, _ := filepath.Glob(path + "*")
+	for _, f := range files {
+		if st, err := os.Stat(f); err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		if err := os.Chmod(f, 0o600); err != nil {
+			slog.Warn("other users on this host may be able to read the database", "file", f, "error", err)
+		}
+	}
+}
+
 // dbPath is the SQLite file, relative to the working directory.
 const dbPath = "meshcore.db"
 
@@ -85,6 +99,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 		return fmt.Errorf("database open: %w", err)
 	}
 	defer db.Close()
+	keepPrivate(dbPath)
 
 	cfg, err := resolveConfig(ctx, db, importPath)
 	if err != nil {

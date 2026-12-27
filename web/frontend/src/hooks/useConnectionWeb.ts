@@ -14,7 +14,7 @@ import { useResume } from "@/lib/resume";
 import { PEER_TYPE_HEX } from "@/components/StatusIndicator";
 import { snrFill } from "@/components/SignalStrength";
 import { originIcon } from "@/components/DiscoverMap";
-import { labelMarker, peerLatLon, wrapLon } from "@/lib/leaflet";
+import { labelMarker, peerLatLon, textNode, wrapLon } from "@/lib/leaflet";
 import {
   type ConnectionWeb,
   type WebNode,
@@ -278,7 +278,7 @@ export function useConnectionWeb(
             isUncertain(n),
           ),
         })
-          .bindTooltip(nodeName(n))
+          .bindTooltip(textNode(nodeName(n)))
           .on("click", () => openNode(id))
           .addTo(layer),
         nodeName(n),

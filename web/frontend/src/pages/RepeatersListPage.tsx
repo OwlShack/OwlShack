@@ -41,7 +41,7 @@ interface Contact {
   addedAt: string;
   metadata?: {
     isRepeater?: boolean;
-    repeaterPassword?: string;
+    repeaterPasswordSet?: boolean;
   };
 }
 
@@ -302,7 +302,7 @@ function RepeaterRow({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const hasPassword = !!contact.metadata?.repeaterPassword;
+  const hasPassword = !!contact.metadata?.repeaterPasswordSet;
   return (
     <div className="group flex items-center gap-2 sm:gap-4 px-3 sm:px-4 py-3 hover:bg-muted/40 transition-colors">
       <Link

@@ -67,6 +67,17 @@ export function useSerialPorts(enabled: boolean): SerialPort[] {
   return ports;
 }
 
+// savedTokenKept reports whether the stored openHop token still applies: it never follows a change of address.
+export function savedTokenKept(tokenSet: boolean, connection: string, savedConnection: string | null): boolean {
+  return tokenSet && connection.trim() === (savedConnection ?? "");
+}
+
+// modemTokenInput is the token to save: one typed, "" when the address changed and none was, else nothing, which keeps the stored one.
+export function modemTokenInput(typed: string, connection: string, savedConnection: string | null): { modemToken?: string } {
+  if (typed !== "") return { modemToken: typed };
+  return connection.trim().startsWith("openhop://") && connection.trim() !== (savedConnection ?? "") ? { modemToken: "" } : {};
+}
+
 export interface ConnectionRow {
   label: string;
   value: string;

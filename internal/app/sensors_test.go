@@ -526,6 +526,20 @@ func TestSensorSecrets_NeverReadBackAndKeptOnlyWhenAsked(t *testing.T) {
 		t.Errorf("the kept token is %q", stored()["token"])
 	}
 
+	// Another server never gets the stored token, from a save or a test; another page on the same one may.
+	moved := edit
+	moved.Options = maps.Clone(edit.Options)
+	moved.Options["url"] = "http://elsewhere.example/x"
+	if err := b.UpdateSensor(ctx, id, moved); statusOf(err) != http.StatusUnprocessableEntity {
+		t.Errorf("the kept token went to another server's address: %v", err)
+	}
+	if _, err := b.TestSensor(ctx, id, moved); statusOf(err) != http.StatusUnprocessableEntity {
+		t.Errorf("a test sent the kept token to another server: %v", err)
+	}
+	if !sameServer("http://Host:80/a", "http://host:80/b?c=1") || sameServer("https://host/a", "http://host/a") || sameServer("http://host:81/", "http://host/") {
+		t.Error("sameServer compares scheme, host and port only")
+	}
+
 	// Without keeping it, an edit that leaves it out saves no token, and bearer then needs one.
 	edit.KeepSecrets = nil
 	if err := b.UpdateSensor(ctx, id, edit); err == nil {

@@ -10,6 +10,10 @@ LISTEN_DEFAULT=:8860
 #HOST=127.0.0.1
 #PORT=9090
 
+# Your own domain name for the web page, if a proxy gives it one; several go with commas.
+# IP addresses and local names always work, and Settings can add names too.
+#ALLOWED_HOSTS=owl.example.com
+
 # Without this the service logs in UTC.
 #TZ=Pacific/Auckland
 

@@ -259,6 +259,12 @@ func (rm *Client) HandleResponsePacket(pkt *meshcore.Packet) {
 	rm.pushWithoutSession(resp)
 }
 
+// pendingCLI is a command waiting for its reply, which only the node it was sent to may give.
+type pendingCLI struct {
+	from  [32]byte
+	reply chan string
+}
+
 // HandleCLIResponse delivers a reply to the CLI command of ours it answers, reporting whether there was one.
 func (rm *Client) HandleCLIResponse(senderPubKey [32]byte, text string) bool {
 	if len(text) < cliPrefixLen || text[2] != '|' {
@@ -268,16 +274,17 @@ func (rm *Client) HandleCLIResponse(senderPubKey [32]byte, text string) bool {
 	response := text[3:]
 
 	rm.cliMu.Lock()
-	ch, ok := rm.cliPending[prefix]
+	p, ok := rm.cliPending[prefix]
 	rm.cliMu.Unlock()
 
-	if ok {
-		select {
-		case ch <- response:
-		default:
-		}
+	if !ok || p.from != senderPubKey {
+		return false
 	}
-	return ok
+	select {
+	case p.reply <- response:
+	default:
+	}
+	return true
 }
 
 func (rm *Client) HandleTextPacket(pkt *meshcore.Packet) bool {
@@ -311,7 +318,11 @@ func (rm *Client) HandleTextPacket(pkt *meshcore.Packet) bool {
 		}
 
 		// A reply none of our commands is waiting for answers the app's, which the companion hands on.
-		return rm.HandleCLIResponse([32]byte{}, strings.TrimRight(string(plaintext[5:]), "\x00"))
+		var from [32]byte
+		if _, err := hex.Decode(from[:], []byte(sess.PubKeyHex)); err != nil {
+			return false
+		}
+		return rm.HandleCLIResponse(from, strings.TrimRight(string(plaintext[5:]), "\x00"))
 	}
 	return false
 }

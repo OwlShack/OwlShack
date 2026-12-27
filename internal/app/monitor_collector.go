@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -113,9 +114,11 @@ func newContactLister(reg *companionRegistry, db *store.Store) monitor.ListerFun
 					targets = append(targets, monitor.Target{})
 				}
 				seen[key], pushing[key] = at, ct.Metadata.MonitorPush
+				nodeName, _ := nodeIdentity(c, ct)
 				interval := monitorInterval(kind, ct.Metadata, c.Repeaters().PushProblem(key))
 				targets[at] = monitor.Target{
 					Pubkey:       ct.PeerPubKey,
+					Name:         nodeName,
 					CompanionID:  name,
 					Kind:         kind,
 					IntervalSecs: interval,
@@ -129,21 +132,26 @@ func newContactLister(reg *companionRegistry, db *store.Store) monitor.ListerFun
 	}
 }
 
+// nodeIdentity prefers the contact row, which takes every advert; the live table drops one stamped older than the last, as a reflashed board's are.
+func nodeIdentity(c *companion.Companion, ct store.Contact) (name, peerType string) {
+	name, peerType = ct.Name, ct.Type
+	if name != "" && peerType != "" {
+		return name, peerType
+	}
+	id, err := meshcore.NewIdentityFromBytes(ct.PeerPubKey)
+	if err != nil {
+		return name, peerType
+	}
+	if p := c.Node().Peers().Lookup(id.PublicKey()); p != nil {
+		name, peerType = cmp.Or(name, p.Name), cmp.Or(peerType, p.Type)
+	}
+	return name, peerType
+}
+
 // monitorKind trusts the advertised type over the isRepeater flag: companion firmware has no login handler, so that poll only times out.
 func monitorKind(c *companion.Companion, ct store.Contact) string {
-	var peerType string
-	if c != nil {
-		if id, err := meshcore.NewIdentityFromBytes(ct.PeerPubKey); err == nil {
-			if p := c.Node().Peers().Lookup(id.PublicKey()); p != nil {
-				peerType = strings.ToUpper(p.Type)
-			}
-		}
-	}
-	if peerType == "" {
-		// Advert not heard yet: the contact row caches the type the operator or a past advert gave it.
-		peerType = strings.ToUpper(ct.Type)
-	}
-	switch peerType {
+	_, peerType := nodeIdentity(c, ct)
+	switch strings.ToUpper(peerType) {
 	case "REPEATER":
 		return "repeater"
 	case "SENSOR":
@@ -186,7 +194,7 @@ func (rc *repeaterCollector) Collect(ctx context.Context, t monitor.Target) (*mo
 	} else if w == nil {
 		rc.stopPush(ctx, c.Repeaters(), t.Pubkey)
 	}
-	return rc.collectAndWatch(ctx, c.Repeaters(), t, c.ID(), nodeName(c, t.Pubkey), watch)
+	return rc.collectAndWatch(ctx, c.Repeaters(), t, c.ID(), t.Name, watch)
 }
 
 // pollClient is what a poll needs from the repeater client.
@@ -360,18 +368,6 @@ func quietKey(companionID int64, pubkeyHex string) string {
 	return fmt.Sprintf("%d/%s", companionID, pubkeyHex)
 }
 
-// nodeName returns "" when the name is unknown, in which case node_state keeps its previous one.
-func nodeName(c *companion.Companion, pubkey []byte) string {
-	id, err := meshcore.NewIdentityFromBytes(pubkey)
-	if err != nil {
-		return ""
-	}
-	if p := c.Node().Peers().Lookup(id.PublicKey()); p != nil {
-		return p.Name
-	}
-	return ""
-}
-
 // statusReadings: everything lands on channel 0; SNR is already real dB, RSSI and noise are dBm.
 func statusReadings(s *repeater.Status) []monitor.Reading {
 	return []monitor.Reading{
@@ -439,7 +435,7 @@ func (cc *companionCollector) Collect(ctx context.Context, t monitor.Target) (*m
 	if !ok {
 		return nil, fmt.Errorf("companion %q is not running", t.CompanionID)
 	}
-	res := &monitor.CollectResult{Name: nodeName(c, t.Pubkey)}
+	res := &monitor.CollectResult{Name: t.Name}
 
 	// Telemetry is all a companion answers.
 	if !probeEnabled(t.Probes, "telemetry") {
@@ -549,7 +545,7 @@ func (sc *sensorCollector) Collect(ctx context.Context, t monitor.Target) (*moni
 		sc.admin.stopPush(ctx, c.Repeaters(), t.Pubkey)
 		return sc.plain.Collect(ctx, t)
 	}
-	return sc.collect(ctx, c.Repeaters(), t, c.ID(), nodeName(c, t.Pubkey), watch)
+	return sc.collect(ctx, c.Repeaters(), t, c.ID(), t.Name, watch)
 }
 
 func (sc *sensorCollector) collect(ctx context.Context, client pushClient, t monitor.Target, companionID int64, name string, watch pushWanted) (*monitor.CollectResult, error) {
@@ -704,7 +700,8 @@ func pushRecorder(mon *monitor.Service, db *store.Store) func(c *companion.Compa
 		if ct == nil {
 			return
 		}
-		mon.RecordPush(monitor.Target{Pubkey: pk, CompanionID: c.Name(), Kind: monitorKind(c, *ct)}, nodeName(c, pk), telemetryReadings(t))
+		name, _ := nodeIdentity(c, *ct)
+		mon.RecordPush(monitor.Target{Pubkey: pk, CompanionID: c.Name(), Kind: monitorKind(c, *ct)}, name, telemetryReadings(t))
 	}
 }
 

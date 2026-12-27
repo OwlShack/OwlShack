@@ -39,7 +39,7 @@ func (rm *Client) SendRoomKeepAlive(pubkeyHex string, since uint32) error {
 		return ErrUnknownPeer
 	}
 	rm.mu.Lock()
-	sess := rm.sessions[pubkeyHex]
+	sess := rm.sessions[strings.ToLower(pubkeyHex)]
 	rm.mu.Unlock()
 	if sess == nil || sess.sharedSecret == nil {
 		return fmt.Errorf("%w to this room", ErrNotLoggedIn)
@@ -265,7 +265,7 @@ func (rm *Client) SendCLI(pubkeyHex, command string, timeout time.Duration) (str
 	}
 
 	rm.mu.Lock()
-	sess := rm.sessions[pubkeyHex]
+	sess := rm.sessions[strings.ToLower(pubkeyHex)]
 	rm.mu.Unlock()
 	if sess == nil || sess.sharedSecret == nil {
 		return "", fmt.Errorf("%w to this repeater", ErrNotLoggedIn)
@@ -308,9 +308,29 @@ func (rm *Client) peerByHex(pubkeyHex string) (*node.Peer, error) {
 	return peer, nil
 }
 
+// loggedCommand hides the value of a command that sets a password or key.
+func loggedCommand(command string) string {
+	f := strings.Fields(command)
+	switch {
+	case len(f) > 1 && strings.EqualFold(f[0], "password"):
+		return f[0] + " ***"
+	case len(f) > 2 && strings.EqualFold(f[0], "set"):
+		if strings.EqualFold(f[1], "pin") {
+			return f[0] + " " + f[1] + " ***"
+		}
+		for _, s := range []string{"password", "pwd", "secret", "key"} {
+			if strings.Contains(strings.ToLower(f[1]), s) {
+				return f[0] + " " + f[1] + " ***"
+			}
+		}
+	}
+	return command
+}
+
 // cliRoundtrip tags the command with a free "XX|" prefix, which the firmware echoes, and waits for the reply carrying it.
 func (rm *Client) cliRoundtrip(peer *node.Peer, pubkeyHex, command string, txtType byte, timeout time.Duration) (string, error) {
 	resultCh := make(chan string, 1)
+	pub := peer.Identity.PublicKey()
 	var prefix string
 	rm.cliMu.Lock()
 	// The prefix is one hex byte, so a full map would spin the random search below forever holding cliMu.
@@ -326,7 +346,7 @@ func (rm *Client) cliRoundtrip(peer *node.Peer, pubkeyHex, command string, txtTy
 			break
 		}
 	}
-	rm.cliPending[prefix] = resultCh
+	rm.cliPending[prefix] = pendingCLI{from: pub, reply: resultCh}
 	rm.cliMu.Unlock()
 	framedCommand := prefix + "|" + command
 
@@ -336,14 +356,13 @@ func (rm *Client) cliRoundtrip(peer *node.Peer, pubkeyHex, command string, txtTy
 		rm.cliMu.Unlock()
 	}()
 
-	pub := peer.Identity.PublicKey()
 	if _, err := rm.sendText(peer, rm.scopeFor(pub[:]), []byte(framedCommand), txtType, 0); err != nil {
 		return "", err
 	}
 
 	outPath, hashSize := learnedRoute(peer)
 	wait := rm.replyTimeout(0, outPath, hashSize, timeout)
-	rm.log.Debug("CLI sent", "peer", pubkeyHex[:12], "prefix", prefix, "command", command, "wait", wait)
+	rm.log.Debug("CLI sent", "peer", pubkeyHex[:12], "prefix", prefix, "command", loggedCommand(command), "wait", wait)
 
 	select {
 	case response := <-resultCh:

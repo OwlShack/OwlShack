@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
 	meshcore "github.com/OwlShack/meshcore-go"
@@ -145,7 +146,7 @@ func (rm *Client) sendLogin(pubkeyHex, password string, roomSyncSince *uint32, t
 			}
 		}
 		rm.mu.Lock()
-		rm.sessions[pubkeyHex] = &Session{
+		rm.sessions[strings.ToLower(pubkeyHex)] = &Session{
 			PubKeyHex:    pubkeyHex,
 			IsAdmin:      isAdmin,
 			Permissions:  perms,
