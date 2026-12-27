@@ -12,6 +12,7 @@ import (
 	"github.com/OwlShack/OwlShack/internal/node/server"
 	"github.com/OwlShack/OwlShack/internal/sensor"
 	meshcore "github.com/OwlShack/meshcore-go"
+	"github.com/OwlShack/meshcore-go/node"
 )
 
 // Advert intervals must report their effective values, not 0.
@@ -483,5 +484,48 @@ func TestAuthorise(t *testing.T) {
 	blank := testRepeater(config.RepeaterConfig{AdminPassword: "adm"})
 	if g, ok := blank.authorise(""); !ok || g.Permissions != server.PermGuest {
 		t.Errorf("blank login with a blank guest password: %+v %v, want a guest", g, ok)
+	}
+	open := testRepeater(config.RepeaterConfig{})
+	if g, ok := open.authorise(""); !ok || g.Permissions != server.PermGuest {
+		t.Errorf("blank login with no passwords set: %+v %v, want a guest, never an admin", g, ok)
+	}
+}
+
+// A full neighbour table drops the one heard longest ago, and hearing a known one again drops nobody.
+func TestPutNeighbor_Evicts(t *testing.T) {
+	r := testRepeater(config.RepeaterConfig{})
+	start := time.Now()
+	key := func(i int) [32]byte { return [32]byte{byte(i), byte(i >> 8)} }
+	for i := range maxNeighbors {
+		r.putNeighbor(&neighbor{pubkey: key(i), heard: start.Add(time.Duration(i) * time.Second)})
+	}
+	r.putNeighbor(&neighbor{pubkey: key(0), heard: start.Add(time.Hour)})
+	if len(r.neighbors.m) != maxNeighbors {
+		t.Fatalf("%d neighbours, want %d", len(r.neighbors.m), maxNeighbors)
+	}
+	r.putNeighbor(&neighbor{pubkey: key(9999), heard: start.Add(2 * time.Hour)})
+	if len(r.neighbors.m) != maxNeighbors || r.neighbors.m[key(1)] != nil || r.neighbors.m[key(0)] == nil || r.neighbors.m[key(9999)] == nil {
+		t.Errorf("%d neighbours; want the oldest gone and the new one in", len(r.neighbors.m))
+	}
+}
+
+// Adverts are the way in for forged neighbours, so the limit has to hold there.
+func TestHandleAdvert_KeepsTheNeighbourLimit(t *testing.T) {
+	r := testRepeater(config.RepeaterConfig{})
+	r.SetNode(node.New(meshcore.NewLocalIdentityFromSeed([32]byte{1}), &recordingRadio{}))
+	for i := range maxNeighbors + 5 {
+		id := meshcore.NewLocalIdentityFromSeed([32]byte{byte(i), byte(i >> 8), 7})
+		adv, err := meshcore.NewAdvert(id, meshcore.AdvertAppData{Type: "REPEATER"}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, err := adv.ToBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.handleAdvert(&meshcore.Packet{Header: meshcore.MakeHeader(meshcore.RouteTypeDirect, meshcore.PayloadTypeAdvert, 0), Payload: payload})
+	}
+	if n := len(r.neighbors.m); n != maxNeighbors {
+		t.Errorf("%d neighbours, want %d", n, maxNeighbors)
 	}
 }

@@ -168,7 +168,7 @@ func (b *backend) importConfigUpload(ctx context.Context, data []byte, filename 
 		return nil, fmt.Errorf("reading upload: %w", err)
 	}
 
-	cfg, err := importConfigFile(ctx, b.db, path)
+	cfg, err := importConfigFile(ctx, b.db, path, true)
 	if err != nil {
 		return nil, fmt.Errorf("this file is not a backup or a config file: %w", err)
 	}

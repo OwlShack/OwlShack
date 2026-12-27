@@ -493,6 +493,7 @@ Only RX packets are published, never TX. See
 | `HOST` | Bind host. Unset means all interfaces |
 | `PORT` | Bind port. Unset means the stored value, then `8080` |
 | `LISTEN_DEFAULT` | Seeds the stored listen address on first run only; Settings owns it after |
+| `ALLOWED_HOSTS` | Extra names the web UI may be opened by, separated by commas, such as `owl.example.com` behind a proxy. IP addresses and local names always work; Settings can add names too |
 | `TZ` | The zone the process treats as local, e.g. `Pacific/Auckland` |
 
 `HOST` and `PORT` override the stored listen address at startup (env > stored

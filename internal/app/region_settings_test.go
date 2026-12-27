@@ -76,3 +76,60 @@ func TestSetContactFloodScope_RefusesBadInput(t *testing.T) {
 		t.Errorf("unknown contact: got %v, want ErrNotContact", err)
 	}
 }
+
+// The allowed names have their own endpoint, so a settings save must not clear them, and a bad one must not be stored.
+func TestSaveAllowedHosts(t *testing.T) {
+	t.Parallel()
+	b, _ := mqttBackend(t, false)
+	hosts, bad := []string{"owl.example.com"}, []string{"https://owl.example.com"}
+	if err := b.SaveAllowedHosts(t.Context(), api.AllowedHostsInput{Hosts: &hosts}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SaveAllowedHosts(t.Context(), api.AllowedHostsInput{Hosts: &bad}); err == nil {
+		t.Error("an address was stored as a name")
+	}
+	days := 7
+	if err := b.SaveSettings(t.Context(), api.SettingsInput{PacketRetentionDays: &days}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readConfigFromTables(t.Context(), b.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveConfig(t.Context(), b.db, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.db.Settings.AllowedHosts(t.Context()); err != nil || len(got) != 1 || got[0] != hosts[0] {
+		t.Errorf("stored %v, %v, want %v", got, err, hosts)
+	}
+}
+
+// The sites that may embed the page have their own endpoint too, so other saves keep them, and nothing but an origin is stored.
+func TestSaveEmbedSites(t *testing.T) {
+	t.Parallel()
+	b, _ := mqttBackend(t, false)
+	sites, bad := []string{"http://ha.local:8123"}, []string{"http://ha.local:8123; script-src *"}
+	if err := b.SaveEmbedSites(t.Context(), api.EmbedSitesInput{Sites: &sites}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SaveEmbedSites(t.Context(), api.EmbedSitesInput{Sites: &bad}); err == nil {
+		t.Error("a policy was stored as an address")
+	}
+	days, hosts := 7, []string{"owl.example.com"}
+	if err := b.SaveSettings(t.Context(), api.SettingsInput{PacketRetentionDays: &days}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SaveAllowedHosts(t.Context(), api.AllowedHostsInput{Hosts: &hosts}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readConfigFromTables(t.Context(), b.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveConfig(t.Context(), b.db, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.db.Settings.EmbedSites(t.Context()); err != nil || len(got) != 1 || got[0] != sites[0] {
+		t.Errorf("stored %v, %v, want %v", got, err, sites)
+	}
+}

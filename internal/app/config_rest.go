@@ -72,6 +72,12 @@ func or[T any](p, d *T) *T {
 	return d
 }
 
+// openhopOverNetwork is the one connection that sends the modem token.
+func openhopOverNetwork(conn string) bool {
+	scheme, _, _ := config.ParseConnection(conn)
+	return scheme == "openhop" && !config.OpenhopSerial(conn)
+}
+
 func (b *backend) SaveSettings(ctx context.Context, in api.SettingsInput) error {
 	if in.PacketRetentionDays == nil {
 		return errors.New("packetRetentionDays is required")
@@ -95,6 +101,9 @@ func (b *backend) SaveSettings(ctx context.Context, in api.SettingsInput) error 
 			prevKey := rows.settings.MapTileKey
 			prevToken := rows.settings.ModemToken
 			prevBoard := rows.settings.SPIBoard
+			if in.ModemToken == nil && strDeref(prevToken) != "" && openhopOverNetwork(strDeref(conn)) && strDeref(conn) != strDeref(rows.settings.Connection) {
+				return api.Invalid(errors.New("the modem's address changed, so enter its token again, or send a blank one if it has none"))
+			}
 			row = store.Settings{
 				LogLevel:            in.LogLevel,
 				ConnectionType:      ct,
@@ -117,7 +126,9 @@ func (b *backend) SaveSettings(ctx context.Context, in api.SettingsInput) error 
 				SetupComplete:       setup,
 				FloodRegions:        rows.settings.FloodRegions, // their own endpoint
 				FloodScope:          rows.settings.FloodScope,
-				KissTuning:          rows.settings.KissTuning, // their own endpoint
+				KissTuning:          rows.settings.KissTuning,   // their own endpoint
+				AllowedHosts:        rows.settings.AllowedHosts, // their own endpoint
+				EmbedSites:          rows.settings.EmbedSites,   // their own endpoint
 			}
 			rows.settings = &row
 			return nil
@@ -199,6 +210,32 @@ func (b *backend) SaveFloodRegions(ctx context.Context, in api.FloodRegionsInput
 			row = *rows.settings
 			row.FloodRegions = *in.Regions
 			row.FloodScope = in.FloodScope
+			rows.settings = &row
+			return nil
+		},
+		func(st *store.Store) error { return st.Settings.Set(ctx, &row) },
+	)
+}
+
+func (b *backend) SaveAllowedHosts(ctx context.Context, in api.AllowedHostsInput) error {
+	var row store.Settings
+	return b.configMutate(ctx,
+		func(rows *configRows) error {
+			row = *rows.settings
+			row.AllowedHosts = *in.Hosts
+			rows.settings = &row
+			return nil
+		},
+		func(st *store.Store) error { return st.Settings.Set(ctx, &row) },
+	)
+}
+
+func (b *backend) SaveEmbedSites(ctx context.Context, in api.EmbedSitesInput) error {
+	var row store.Settings
+	return b.configMutate(ctx,
+		func(rows *configRows) error {
+			row = *rows.settings
+			row.EmbedSites = *in.Sites
 			rows.settings = &row
 			return nil
 		},
@@ -306,13 +343,18 @@ func (b *backend) SaveBroker(ctx context.Context, in api.BrokerInput) (int64, er
 				Username: in.Username, Path: in.Path, Audience: in.Audience,
 			}
 			switch {
+			case in.AuthType != "basic": // the only one with a password; one left stored could follow a later change of address
 			case in.Password != nil:
 				row.Password = *in.Password
 			case in.ID != 0:
 				for _, x := range rows.brokers {
-					if x.ID == in.ID {
-						row.Password = x.Password
+					if x.ID != in.ID {
+						continue
 					}
+					if x.Password != "" && (!strings.EqualFold(x.Host, in.Host) || x.Port != in.Port || x.TLSEnabled && !in.TLSEnabled) {
+						return api.Invalid(errors.New("the broker's address or TLS changed, so enter its password again"))
+					}
+					row.Password = x.Password
 				}
 			}
 			if in.ID == 0 {

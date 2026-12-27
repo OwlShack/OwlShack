@@ -109,6 +109,23 @@ func (r *Repeater) Neighbors() []NeighborInfo {
 	return out
 }
 
+// maxNeighbors is far past the firmware's 50, but keeps forged adverts from growing the table without end.
+const maxNeighbors = 256
+
+// putNeighbor stores a neighbour, making room as the firmware does by dropping the one heard longest ago; the caller holds the lock.
+func (r *Repeater) putNeighbor(n *neighbor) {
+	if _, known := r.neighbors.m[n.pubkey]; !known && len(r.neighbors.m) >= maxNeighbors {
+		var oldest *neighbor
+		for _, x := range r.neighbors.m {
+			if oldest == nil || x.heard.Before(oldest.heard) {
+				oldest = x
+			}
+		}
+		delete(r.neighbors.m, oldest.pubkey)
+	}
+	r.neighbors.m[n.pubkey] = n
+}
+
 // removeNeighbor drops every neighbour whose key starts with the prefix, as firmware `neighbor.remove` does.
 func (r *Repeater) removeNeighbor(prefix []byte) {
 	r.neighbors.Lock()

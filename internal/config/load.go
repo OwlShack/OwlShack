@@ -134,6 +134,12 @@ func (c *Config) Validate() error {
 	if err := c.KissTuning.Validate(); err != nil {
 		return err
 	}
+	if err := validateAllowedHosts(c.AllowedHosts); err != nil {
+		return err
+	}
+	if err := validateEmbedSites(c.EmbedSites); err != nil {
+		return err
+	}
 
 	if c.Freq != nil && (*c.Freq < 100 || *c.Freq > 1000) {
 		return fmt.Errorf("freq must be between 100 and 1000 MHz")

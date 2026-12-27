@@ -2130,30 +2130,22 @@ function RoomJoinBar({
 }) {
   const [password, setPassword] = useState("");
   const [savePw, setSavePw] = useState(false);
-  const [savedPw, setSavedPw] = useState("");
-  const [metadata, setMetadata] = useState<Record<string, unknown> | null>(
-    null,
-  );
+  const [hasSaved, setHasSaved] = useState(false);
   const [joining, setJoining] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setPassword("");
-    setSavedPw("");
+    setHasSaved(false);
     setSavePw(false);
-    setMetadata(null);
     fetch(
       `/api/companions/${encodeURIComponent(companion)}/contacts/${pubkey}`,
     )
       .then((r) => (r.ok ? r.json() : null))
-      .then((c: { metadata?: Record<string, unknown> } | null) => {
-        if (cancelled || !c) return;
-        const meta = c.metadata ?? {};
-        setMetadata(meta);
-        const pw =
-          typeof meta.roomPassword === "string" ? meta.roomPassword : "";
-        setSavedPw(pw);
-        if (pw) setSavePw(true);
+      .then((c: { metadata?: { roomPasswordSet?: boolean } } | null) => {
+        if (cancelled || !c?.metadata?.roomPasswordSet) return;
+        setHasSaved(true);
+        setSavePw(true);
       })
       .catch(() => {});
     return () => {
@@ -2164,13 +2156,14 @@ function RoomJoinBar({
   const join = useCallback(async () => {
     setJoining(true);
     try {
-      const pw = password || savedPw;
+      // Blank uses the saved password; with save switched off it joins blank and forgets it.
+      const useSaved = password === "" && savePw && hasSaved;
       const r = await fetch(
         `/api/companions/${encodeURIComponent(companion)}/rooms/${pubkey}/login`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password: pw }),
+          body: JSON.stringify(useSaved ? { useSaved } : { password }),
         },
       );
       if (!r.ok) {
@@ -2181,8 +2174,8 @@ function RoomJoinBar({
       }
       const result = (await r.json()) as { role?: string };
 
-      const desired = savePw ? pw : "";
-      if (metadata && (metadata.roomPassword ?? "") !== desired) {
+      const desired = savePw ? password : "";
+      if (!useSaved && (desired !== "" || hasSaved)) {
         await fetch(
           `/api/companions/${encodeURIComponent(companion)}/contacts/${pubkey}`,
           {
@@ -2208,7 +2201,7 @@ function RoomJoinBar({
     } finally {
       setJoining(false);
     }
-  }, [companion, pubkey, password, savedPw, savePw, metadata, onJoined]);
+  }, [companion, pubkey, password, hasSaved, savePw, onJoined]);
 
   return (
     <div className="border-t border-border bg-card px-3 py-3 space-y-2">
@@ -2225,7 +2218,7 @@ function RoomJoinBar({
             if (e.key === "Enter") void join();
           }}
           placeholder={
-            savedPw ? "•••••• (saved)" : "room password (blank to re-auth)"
+            hasSaved && savePw ? "•••••• (saved)" : "room password (blank to re-auth)"
           }
           disabled={joining}
           className="h-9 font-mono text-sm rounded-none border-border bg-background"

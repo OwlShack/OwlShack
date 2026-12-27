@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -167,7 +169,7 @@ func TestImport_NamesTheFirstCompanion(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := importConfigFile(t.Context(), b.db, path); err != nil {
+	if _, err := importConfigFile(t.Context(), b.db, path, false); err != nil {
 		t.Fatal(err)
 	}
 	comps, err := b.db.Companions.List(t.Context())
@@ -207,7 +209,7 @@ func TestImport_RefusesAFeedTheMqttPageWould(t *testing.T) {
 		if err := os.WriteFile(path, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := importConfigFile(t.Context(), b.db, path); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := importConfigFile(t.Context(), b.db, path, false); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("import err = %v, want %q", err, want)
 		}
 	}
@@ -392,5 +394,190 @@ func TestWriteConfig_KeepsTheRepeaterFeed(t *testing.T) {
 	}
 	if m.NodeKind != config.MqttNodeRepeater {
 		t.Errorf("stored node kind = %q, want repeater", m.NodeKind)
+	}
+}
+
+// A stored password goes only to the broker it was entered for, and never newly in the clear.
+func TestSaveBroker_MovedNeedsItsPasswordAgain(t *testing.T) {
+	t.Parallel()
+	b, _ := mqttBackend(t, false)
+	brokers, err := b.db.Brokers.List(t.Context())
+	if err != nil || len(brokers) != 1 {
+		t.Fatalf("brokers = %v, %v", brokers, err)
+	}
+	pw := "s3cret"
+	br := api.BrokerInput{ID: brokers[0].ID, Name: "a", Host: "one.example", Port: 8883, TLSEnabled: true, AuthType: "basic", Password: &pw}
+	if _, err := b.SaveBroker(t.Context(), br); err != nil {
+		t.Fatal(err)
+	}
+	br.Password = nil
+	for name, change := range map[string]func(*api.BrokerInput){
+		"host": func(x *api.BrokerInput) { x.Host = "two.example" },
+		"port": func(x *api.BrokerInput) { x.Port = 1883 },
+		"TLS":  func(x *api.BrokerInput) { x.TLSEnabled = false },
+	} {
+		moved := br
+		change(&moved)
+		if _, err := b.SaveBroker(t.Context(), moved); statusOf(err) != http.StatusUnprocessableEntity {
+			t.Errorf("changed %s and kept the password: %v, want 422", name, err)
+		}
+		moved.Password = &pw
+		if _, err := b.SaveBroker(t.Context(), moved); err != nil {
+			t.Errorf("changed %s with the password entered again: %v", name, err)
+		}
+		br.Password = &pw
+		if _, err := b.SaveBroker(t.Context(), br); err != nil {
+			t.Fatal(err)
+		}
+		br.Password = nil
+	}
+	br.Name = "renamed"
+	if _, err := b.SaveBroker(t.Context(), br); err != nil {
+		t.Errorf("a rename: %v", err)
+	}
+	if brokers, _ = b.db.Brokers.List(t.Context()); brokers[0].Password != pw {
+		t.Errorf("a rename left the password %q", brokers[0].Password)
+	}
+	br.AuthType, br.Host = "token", "two.example"
+	if _, err := b.SaveBroker(t.Context(), br); err != nil {
+		t.Errorf("moved to token auth on a new host: %v", err)
+	}
+	if brokers, _ = b.db.Brokers.List(t.Context()); brokers[0].Password != "" {
+		t.Error("the password stayed stored, to follow the broker to its new host")
+	}
+}
+
+// An uploaded config file may not have this host read a file of its choosing.
+func TestImportConfig_UploadCannotNameAKeyFile(t *testing.T) {
+	t.Parallel()
+	b := newHealthBackend(t)
+	dir := t.TempDir()
+	seed, err := config.GenerateSeedHex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, path := filepath.Join(dir, "node.key"), filepath.Join(dir, "c.yaml")
+	if err := os.WriteFile(key, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("companions:\n  - name: one\n    keyFile: "+key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importConfigFile(t.Context(), b.db, path, true); err == nil || !strings.Contains(err.Error(), "privateKey") {
+		t.Errorf("an upload naming a key file: %v, want it refused", err)
+	}
+	if _, err := importConfigFile(t.Context(), b.db, path, false); err != nil {
+		t.Errorf("the same file with -config: %v", err)
+	}
+}
+
+// With no keyFile named, the old default looks for one under the companion's name, which an upload could point anywhere.
+func TestImportConfig_UploadReadsNoKeyFile(t *testing.T) {
+	t.Parallel()
+	b := newHealthBackend(t)
+	dir := t.TempDir()
+	seed, err := config.GenerateSeedHex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "c.yaml")
+	for f, body := range map[string]string{filepath.Join(dir, "one_companion.key"): seed, path: "companions:\n  - name: one\n"} {
+		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := importConfigFile(t.Context(), b.db, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := cfg.Companions[0].PrivateKey; k == seed || k == "" {
+		t.Errorf("an upload's companion got the key %q, want a new one", k)
+	}
+	if cfg, err = importConfigFile(t.Context(), b.db, path, false); err != nil || cfg.Companions[0].PrivateKey != seed {
+		t.Errorf("the same file with -config: %v, want the key file's key", err)
+	}
+}
+
+// Dropping the name in use would lock out whoever is importing.
+func TestImportConfig_KeepsAllowedHosts(t *testing.T) {
+	t.Parallel()
+	b, _ := mqttBackend(t, false)
+	hosts := []string{"owl.example.com"}
+	if err := b.SaveAllowedHosts(t.Context(), api.AllowedHostsInput{Hosts: &hosts}); err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]int{"companions:\n  - name: one\n": 1, "allowedHosts: [new.example.com, owl.example.com]\ncompanions:\n  - name: one\n": 2} {
+		path := filepath.Join(t.TempDir(), "c.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := importConfigFile(t.Context(), b.db, path, true); err != nil {
+			t.Fatal(err)
+		}
+		got, err := b.db.Settings.AllowedHosts(t.Context())
+		if err != nil || !slices.Contains(got, hosts[0]) || len(got) < want {
+			t.Errorf("after importing %q: %v, %v", body, got, err)
+		}
+	}
+}
+
+func TestSaveSettings_MovedModemNeedsItsTokenAgain(t *testing.T) {
+	t.Parallel()
+	b, _ := mqttBackend(t, false)
+	days, token, none := 7, "t0k", ""
+	save := func(conn string, tok *string) error {
+		return b.SaveSettings(t.Context(), api.SettingsInput{PacketRetentionDays: &days, Connection: &conn, ModemToken: tok})
+	}
+	stored := func() string {
+		s, err := b.db.Settings.Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strDeref(s.ModemToken)
+	}
+	const one, two = "openhop://192.0.2.1:5055", "openhop://192.0.2.2:5055"
+	if err := save(one, &token); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(one, nil); err != nil || stored() != token {
+		t.Errorf("same address: %v, token %q", err, stored())
+	}
+	if err := save(two, nil); statusOf(err) != http.StatusUnprocessableEntity {
+		t.Errorf("a new address kept the token: %v, want 422", err)
+	}
+	if err := save("serial:///dev/ttyACM0", nil); err != nil || stored() != token {
+		t.Errorf("a serial radio, which sends no token: %v, token %q", err, stored())
+	}
+	if err := save(two, nil); statusOf(err) != http.StatusUnprocessableEntity {
+		t.Errorf("a new address by way of serial kept the token: %v, want 422", err)
+	}
+	if err := save(two, &none); err != nil || stored() != "" {
+		t.Errorf("a modem with no token: %v, token %q", err, stored())
+	}
+}
+
+func TestKeepPrivate(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix permissions")
+	}
+	path := filepath.Join(t.TempDir(), "meshcore.db")
+	for _, f := range []string{path, path + "-wal", path + ".pre-v1-to-v2"} {
+		if err := os.WriteFile(f, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := path + "-backups"
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keepPrivate(path)
+	if st, err := os.Stat(dir); err != nil || st.Mode().Perm() != 0o755 {
+		t.Errorf("a folder beside the database became %v, %v", st.Mode(), err)
+	}
+	for _, f := range []string{path, path + "-wal", path + ".pre-v1-to-v2"} {
+		if st, err := os.Stat(f); err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v, want 0600", f, st.Mode(), err)
+		}
 	}
 }

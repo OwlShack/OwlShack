@@ -116,6 +116,6 @@ func (r *Repeater) recordDiscoverResp(pkt *meshcore.Packet, ctl *meshcore.Contro
 	if existing := r.neighbors.m[pub]; existing != nil {
 		name = existing.name // keep a name already learned from an advert
 	}
-	r.neighbors.m[pub] = &neighbor{pubkey: pub, name: name, snr: float64(pkt.SNR), heard: time.Now()}
+	r.putNeighbor(&neighbor{pubkey: pub, name: name, snr: float64(pkt.SNR), heard: time.Now()})
 	r.neighbors.Unlock()
 }

@@ -30,7 +30,7 @@ func (r *Repeater) handleAdvert(pkt *meshcore.Packet) {
 				snr = float64(pkt.SNR)
 			}
 			r.neighbors.Lock()
-			r.neighbors.m[pub] = &neighbor{pubkey: pub, name: appData.Name, snr: snr, heard: time.Now()}
+			r.putNeighbor(&neighbor{pubkey: pub, name: appData.Name, snr: snr, heard: time.Now()})
 			r.neighbors.Unlock()
 			if r.hub != nil {
 				r.hub.Broadcast("repeaterNeighbors", NeighborInfo{

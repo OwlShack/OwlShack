@@ -112,6 +112,8 @@ type Backend interface {
 	// Config writes by surrogate id: id==0 creates and returns it, id>0 updates; *string secrets are nil=keep, ""=clear.
 	SaveSettings(ctx context.Context, in SettingsInput) error
 	SaveFloodRegions(ctx context.Context, in FloodRegionsInput) error
+	SaveAllowedHosts(ctx context.Context, in AllowedHostsInput) error
+	SaveEmbedSites(ctx context.Context, in EmbedSitesInput) error
 	// SetContactFloodScope validates the value and saves it; sends read it per packet, so nothing reloads.
 	SetContactFloodScope(ctx context.Context, companionID int64, pubkey []byte, scope string) error
 	SaveMqtt(ctx context.Context, in MqttInput) error
@@ -607,6 +609,16 @@ type SettingsInput struct {
 	// PacketRetentionDays is how many days of packets to keep, 1-365; required, so a missing value is refused rather than guessed.
 	PacketRetentionDays *int  `json:"packetRetentionDays"`
 	SetupComplete       *bool `json:"setupComplete"`
+}
+
+// AllowedHostsInput is every name the web UI may be reached by, besides IP addresses and local names, which always work.
+type AllowedHostsInput struct {
+	Hosts *[]string `json:"hosts"` // required; [] clears the list
+}
+
+// EmbedSitesInput is every other site that may show the web UI in a frame, each as an origin such as http://homeassistant.local:8123.
+type EmbedSitesInput struct {
+	Sites *[]string `json:"sites"` // required; [] clears the list
 }
 
 // FloodRegionsInput is the region list and the default every inheriting level resolves to.

@@ -47,6 +47,7 @@ type Broadcaster interface {
 // Target identifies one node to poll and how. Supplied by the Lister each cycle.
 type Target struct {
 	Pubkey       []byte
+	Name         string   // "" when unknown, which keeps the name already stored
 	CompanionID  string   // which companion sends the requests
 	Kind         string   // selects the Collector ("repeater", "sensor", …)
 	IntervalSecs int64    // per-node cadence; 0 = use defaultInterval

@@ -207,11 +207,11 @@ func (r *Repeater) cfgSnapshot() config.RepeaterConfig {
 	return r.cfg
 }
 
-// authorise is simple_repeater's handleLoginReq: a blank guest password admits a blank login.
+// authorise is simple_repeater's handleLoginReq: a blank guest password admits a blank login, but unlike there a blank admin password admits nobody.
 func (r *Repeater) authorise(password string) (server.Grant, bool) {
 	cfg := r.cfgSnapshot()
 	switch {
-	case password == cfg.AdminPassword:
+	case cfg.AdminPassword != "" && password == cfg.AdminPassword:
 		return server.Grant{Permissions: server.PermAdmin}, true
 	case cfg.ReadOnlyPassword != "" && password == cfg.ReadOnlyPassword:
 		return server.Grant{Permissions: server.PermReadOnly, Shared: true}, true

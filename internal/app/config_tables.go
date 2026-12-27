@@ -143,6 +143,8 @@ func assembleFromRows(rows *configRows) *config.Config {
 		FloodRegions:        floodRegionsToConfig(s.FloodRegions),
 		FloodScope:          config.FloodScope(s.FloodScope),
 		KissTuning:          config.KissTuning(s.KissTuning),
+		AllowedHosts:        s.AllowedHosts,
+		EmbedSites:          s.EmbedSites,
 	}
 
 	chansByComp := make(map[int64][]store.CompanionChannel)
@@ -349,6 +351,8 @@ func writeConfigToTables(ctx context.Context, st *store.Store, cfg *config.Confi
 		FloodRegions:        floodRegionsToStore(cfg.FloodRegions),
 		FloodScope:          string(cfg.FloodScope),
 		KissTuning:          store.KissTuning(cfg.KissTuning),
+		AllowedHosts:        cfg.AllowedHosts,
+		EmbedSites:          cfg.EmbedSites,
 	}); err != nil {
 		return err
 	}
@@ -635,7 +639,7 @@ func initConfigTables(ctx context.Context, st *store.Store) (*config.Config, err
 
 	// No tables, no blob: import a default-named file or bootstrap a default.
 	if path := config.FindDefaultConfig(); path != "" {
-		return importConfigFile(ctx, st, path)
+		return importConfigFile(ctx, st, path, false)
 	}
 	def := config.DefaultConfig()
 	if err := persistToTables(ctx, st, &def); err != nil {

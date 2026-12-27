@@ -38,6 +38,8 @@ type settingsDTO struct {
 	SetupComplete       bool                `json:"setupComplete"`
 	FloodRegions        []store.FloodRegion `json:"floodRegions"`
 	FloodScope          string              `json:"floodScope"`
+	AllowedHosts        []string            `json:"allowedHosts"`
+	EmbedSites          []string            `json:"embedSites"`
 }
 
 type mqttDTO struct {
@@ -189,6 +191,8 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		DutyCycle:     st.DutyCyclePct, PacketRetentionDays: st.PacketRetentionDays,
 		SetupComplete: st.SetupComplete,
 		FloodRegions:  append([]store.FloodRegion{}, st.FloodRegions...), FloodScope: st.FloodScope,
+		AllowedHosts: append([]string{}, st.AllowedHosts...),
+		EmbedSites:   append([]string{}, st.EmbedSites...),
 	})
 }
 

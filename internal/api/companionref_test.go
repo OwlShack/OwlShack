@@ -31,7 +31,7 @@ func refServer(t *testing.T, names ...string) (*Server, func(path string) (int, 
 		})
 	}
 
-	s := &Server{store: st, mux: http.NewServeMux()}
+	s := &Server{envHosts: envHosts(), store: st, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /api/companions/{name}/messages", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(r.PathValue("name")))
 	})

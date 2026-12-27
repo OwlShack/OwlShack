@@ -204,8 +204,8 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
   const roomApiBase = `/api/companions/${encodeURIComponent(decodedName)}/rooms/${encodeURIComponent(decodedPubkey)}`;
   // Shares the key chat's RoomJoinBar uses, so a password saved here joins the room in chat too.
   const passwordKey = isRoom ? "roomPassword" : "repeaterPassword";
-  const savedPassword = (m?: MonitorMetadata) =>
-    (m as Record<string, unknown> | undefined)?.[passwordKey] as string | undefined;
+  const hasSavedPassword = (m?: MonitorMetadata) =>
+    !!(m as Record<string, unknown> | undefined)?.[`${passwordKey}Set`];
 
   const [contact, setContact] = useState<Contact | null>(null);
   const [peers, setPeers] = useState<Peer[]>([]);
@@ -321,10 +321,7 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
           (c) => c.peerPubkey?.toLowerCase() === decodedPubkey.toLowerCase(),
         ) || null;
       setContact(found);
-      if (savedPassword(found?.metadata)) {
-        setPassword(savedPassword(found?.metadata) ?? "");
-        setSaveLogin(true);
-      }
+      if (hasSavedPassword(found?.metadata)) setSaveLogin(true);
       await Promise.allSettled([refreshSession(), refreshPath()]);
     } catch {
       setError("Failed to load repeater context");
@@ -339,17 +336,21 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
 
   const handleLogin = useCallback(async () => {
     setLoggingIn(true);
+    // Blank uses the saved password; with Save switched off it logs in blank and forgets the saved one.
+    const useSaved = password === "" && saveLogin && hasSavedPassword(contact?.metadata);
     try {
       const r = await fetch(`${isRoom ? roomApiBase : apiBase}/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(useSaved ? { useSaved } : { password }),
       });
       if (!r.ok) throw new Error(await apiErrorMessage(r, "Login failed"));
       toast.success("Logged in");
       await Promise.allSettled([refreshSession(), refreshPath()]);
 
-      if (saveLogin) {
+      if (useSaved) {
+        // Already saved.
+      } else if (saveLogin) {
         await fetch(
           `/api/companions/${encodeURIComponent(decodedName)}/contacts/${encodeURIComponent(decodedPubkey)}`,
           {
@@ -367,13 +368,13 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
                 ...c,
                 metadata: {
                   ...(c.metadata || {}),
-                  [passwordKey]: password,
+                  [`${passwordKey}Set`]: password !== "",
                   isRepeater: kind === "repeater",
                 },
               }
             : c,
         );
-      } else if (savedPassword(contact?.metadata)) {
+      } else if (hasSavedPassword(contact?.metadata)) {
         // unchecked but a saved password exists — clear it
         await fetch(
           `/api/companions/${encodeURIComponent(decodedName)}/contacts/${encodeURIComponent(decodedPubkey)}`,
@@ -392,7 +393,7 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
                 ...c,
                 metadata: {
                   ...(c.metadata || {}),
-                  [passwordKey]: "",
+                  [`${passwordKey}Set`]: false,
                   isRepeater: kind === "repeater",
                 },
               }
@@ -597,7 +598,7 @@ export function RepeaterDetailPage({ kind = "repeater" }: { kind?: AdminNodeKind
             onLogin={handleLogin}
             saveLogin={saveLogin}
             onSaveLoginChange={setSaveLogin}
-            hasSavedPassword={!!savedPassword(contact?.metadata)}
+            hasSavedPassword={hasSavedPassword(contact?.metadata)}
             kind={kind}
           />
         ) : (
@@ -851,7 +852,7 @@ function LoginCard({
             if (e.key === "Enter") onLogin();
           }}
           autoComplete="current-password"
-          placeholder={hasSavedPassword ? "•••••• (saved)" : "leave blank if none"}
+          placeholder={hasSavedPassword && saveLogin ? "•••••• (saved)" : "leave blank if none"}
           className="rounded-none font-mono border-border"
         />
       </div>
@@ -861,7 +862,9 @@ function LoginCard({
             Save login details
           </span>
           <span className="block text-[11px] text-muted-foreground">
-            Persist this password to the contact metadata.
+            {hasSavedPassword
+              ? "Leave the password blank to use the saved one. Switched off, logging in forgets it."
+              : "Keep this password for next time."}
           </span>
         </div>
         <Switch

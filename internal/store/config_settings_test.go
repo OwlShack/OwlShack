@@ -34,6 +34,8 @@ func TestSettings_RoundTripsEveryColumn(t *testing.T) {
 		PathHashSize:        intPtr2(2),
 		DutyCyclePct:        fltPtr(12.5),
 		KissTuning:          KissTuning{AGCResetSecs: new(60), RxBoost: new(true), FEMRxGain: new(false), FEMTxGain: new(true)},
+		AllowedHosts:        []string{"owl.example.net", "two.example"},
+		EmbedSites:          []string{"http://ha.local:8123", "https://ha.example"},
 		PacketRetentionDays: 14,
 		SetupComplete:       true,
 	}
@@ -107,6 +109,12 @@ func TestSettings_RoundTripsEveryColumn(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.KissTuning, want.KissTuning) {
 		t.Errorf("kissTuning: got %+v, want %+v", got.KissTuning, want.KissTuning)
+	}
+	if !reflect.DeepEqual(got.AllowedHosts, want.AllowedHosts) {
+		t.Errorf("allowedHosts: got %q, want %q", got.AllowedHosts, want.AllowedHosts)
+	}
+	if !reflect.DeepEqual(got.EmbedSites, want.EmbedSites) {
+		t.Errorf("embedSites: got %q, want %q", got.EmbedSites, want.EmbedSites)
 	}
 	if !got.SetupComplete {
 		t.Error("setupComplete: got false, want true")

@@ -44,7 +44,7 @@ type RepeaterConfig struct {
 	RxDelayBase         *float64 `json:"rxDelayBase,omitempty" yaml:"rxDelayBase,omitempty" toml:"rxDelayBase,omitempty"`
 	MultiAcks           *int     `json:"multiAcks,omitempty" yaml:"multiAcks,omitempty" toml:"multiAcks,omitempty"`
 
-	// A blank admin password is allowed — some repeaters have none.
+	// A blank admin password turns admin logins off.
 	AdminPassword string `json:"adminPassword,omitempty" yaml:"adminPassword,omitempty" toml:"adminPassword,omitempty"`
 	GuestPassword string `json:"guestPassword,omitempty" yaml:"guestPassword,omitempty" toml:"guestPassword,omitempty"`
 	// ReadOnlyPassword is the firmware's ro.password; blank turns read-only logins off.

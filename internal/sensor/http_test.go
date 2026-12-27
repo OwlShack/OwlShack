@@ -425,3 +425,21 @@ func TestHTTP_TestReportsEachValueAndTheReply(t *testing.T) {
 		t.Errorf("a test with no values yet gave %+v, %v; want the fetch", res, err)
 	}
 }
+
+// Go puts the last address in Referer when it follows a redirect, so a query key would reach the next server.
+func TestHTTP_RedirectCarriesNoKey(t *testing.T) {
+	var got *http.Request
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		io.WriteString(w, `{"current":{"temperature_2m":1,"wind":[1]}}`)
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusFound))
+	defer srv.Close()
+	if _, err := fetch(t, httpSpec(srv.URL, map[string]string{optAuth: "query", optKeyName: "appid", optToken: "s3cret"})); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.Header.Get("Referer") != "" || strings.Contains(got.URL.String(), "s3cret") {
+		t.Errorf("the second server got %v %v", got.URL, got.Header)
+	}
+}

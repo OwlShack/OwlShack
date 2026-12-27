@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { Eye, EyeOff, Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,9 @@ import {
 
 export interface MonitorMetadata {
   isRepeater?: boolean;
+  // Write only: reads say just whether one is saved.
   repeaterPassword?: string;
+  repeaterPasswordSet?: boolean;
   monitor?: boolean;
   monitorIntervalSecs?: number;
   monitorProbes?: string[] | null;
@@ -110,6 +112,7 @@ export function MonitoringSettings({
   const [retrySecs, setRetrySecs] = useState("0");
   const [maxRetries, setMaxRetries] = useState("0");
   const [password, setPassword] = useState("");
+  const [forget, setForget] = useState(false);
   const [probes, setProbes] = useState<Record<ProbeKey, boolean>>(initialProbes());
   const [push, setPush] = useState(false);
   const [pushRows, setPushRows] = useState<PushRow[]>([]);
@@ -121,7 +124,8 @@ export function MonitoringSettings({
     setIntervalSecs(String(m.monitorIntervalSecs ?? 0));
     setRetrySecs(String(m.monitorRetrySecs ?? 0));
     setMaxRetries(String(m.monitorMaxRetries ?? 0));
-    setPassword(m.repeaterPassword ?? "");
+    setPassword("");
+    setForget(false);
     setProbes(initialProbes(m.monitorProbes));
     setPush(!!m.monitorPush);
     setPushRows(rowsFromSaved(m.monitorPushDeltas));
@@ -179,11 +183,11 @@ export function MonitoringSettings({
     if (kind === "repeater") {
       const enabledProbes = (Object.keys(probes) as ProbeKey[]).filter((k) => probes[k]);
       patch.isRepeater = base.isRepeater ?? true;
-      patch.repeaterPassword = password;
       // Empty when all are on, so it stays the implicit "all" rather than a list.
       patch.monitorProbes = enabledProbes.length === PROBES.length ? [] : enabledProbes;
     }
-    if (kind === "sensor") patch.repeaterPassword = password;
+    // Left out, the saved password stands.
+    if (password !== "" || forget) patch.repeaterPassword = password;
     // The readings go only while push is on; left out, the stored choice stands for next time.
     if (pushKind) {
       patch.monitorPush = push;
@@ -199,8 +203,12 @@ export function MonitoringSettings({
         },
       );
       if (!r.ok) throw new Error(await apiErrorMessage(r));
-      const meta = { ...base, ...patch };
+      const { repeaterPassword, ...shown } = patch;
+      const meta = { ...base, ...shown };
+      if (repeaterPassword !== undefined) meta.repeaterPasswordSet = repeaterPassword !== "";
       setBase(meta);
+      setPassword("");
+      setForget(false);
       toast.success("Monitoring settings saved");
       onSaved?.(meta);
     } catch (e) {
@@ -208,7 +216,7 @@ export function MonitoringSettings({
     } finally {
       setSaving(false);
     }
-  }, [base, kind, pushKind, password, enabled, intervalSecs, retrySecs, maxRetries, probes, push, pushing, pushRows, companionRef, pubkey, onSaved]);
+  }, [base, kind, pushKind, password, forget, enabled, intervalSecs, retrySecs, maxRetries, probes, push, pushing, pushRows, companionRef, pubkey, onSaved]);
 
   const pushSettings = pushKind ? (
     <PushSettings
@@ -278,7 +286,7 @@ export function MonitoringSettings({
         {kind === "repeater" ? (
           <>
             {pushSettings}
-            <PasswordField value={password} onChange={setPassword}>
+            <PasswordField value={password} onChange={setPassword} saved={!!base.repeaterPasswordSet} forget={forget} onForgetChange={setForget}>
               The admin password, or the read-only one on MeshCore 1.19 or later, gets full
               telemetry and can set up pushes. A guest password or blank gets basic telemetry only.
             </PasswordField>
@@ -317,7 +325,7 @@ export function MonitoringSettings({
           <>
             {pushSettings}
             {push && (
-              <PasswordField value={password} onChange={setPassword}>
+              <PasswordField value={password} onChange={setPassword} saved={!!base.repeaterPasswordSet} forget={forget} onForgetChange={setForget}>
                 Monitoring logs in with this to set up the push: the sensor's admin password, its read-only one
                 (MeshCore 1.19 or later, without location), or blank if the sensor has already given this companion access.
               </PasswordField>
@@ -397,24 +405,44 @@ function SelectField({
 function PasswordField({
   value,
   onChange,
+  saved,
+  forget,
+  onForgetChange,
   children,
 }: {
   value: string;
   onChange: (v: string) => void;
+  saved: boolean;
+  forget: boolean;
+  onForgetChange: (v: boolean) => void;
   children: ReactNode;
 }) {
+  const id = useId();
   const [show, setShow] = useState(false);
   return (
     <div className="space-y-1">
-      <Label className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-        Access password
-      </Label>
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor={id} className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+          Access password
+        </Label>
+        {saved && value === "" ? (
+          <button
+            type="button"
+            onClick={() => onForgetChange(!forget)}
+            className="font-mono text-[10px] text-primary underline underline-offset-2 hover:text-primary/80"
+          >
+            {forget ? "keep the saved password" : "forget the saved password"}
+          </button>
+        ) : null}
+      </div>
       <div className="relative">
         <Input
+          id={id}
+          autoComplete="off"
           type={show ? "text" : "password"}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="(blank = guest / anonymous)"
+          placeholder={saved && !forget ? "•••••• (saved)" : "(blank = guest / anonymous)"}
           className="rounded-none font-mono text-base md:text-xs border-border bg-background pr-9"
         />
         <button

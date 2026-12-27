@@ -30,6 +30,10 @@ export interface Settings {
   // The regions every picker offers, and the default every "same as" level ends at.
   floodRegions: FloodRegion[];
   floodScope: FloodScope;
+  // Names besides IP addresses and local ones the page may be opened by.
+  allowedHosts: string[];
+  // Other sites that may show the page in a frame.
+  embedSites: string[];
 }
 
 // A name in the Settings region list, under its parent ("*" at the top); the nesting only organises the list.
@@ -532,6 +536,8 @@ export const configApi = {
   putSettings: (input: SettingsInput) => request("/api/config/settings", "PUT", input),
   putFloodRegions: (regions: FloodRegion[], floodScope: FloodScope) =>
     request("/api/config/regions", "PUT", { regions, floodScope }),
+  putAllowedHosts: (hosts: string[]) => request("/api/config/allowed-hosts", "PUT", { hosts }),
+  putEmbedSites: (sites: string[]) => request("/api/config/embed-sites", "PUT", { sites }),
   putModemTuning: (input: ModemTuningInput) => requestJSON<ModemTuning>("/api/config/modem", "PUT", input),
   // The radio hats this binary knows how to wire. Empty until the backend is
   // up, which the UI shows as "no boards" rather than an empty picker.

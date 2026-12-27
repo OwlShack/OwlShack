@@ -441,6 +441,47 @@ func TestReceivedTextAcks_FirmwareLayout(t *testing.T) {
 	if ack := hear(room, post); !bytes.Equal(ack, hash(post, self.PublicKeyBytes())) {
 		t.Errorf("room push ack = % x, want % x", ack, hash(post, self.PublicKeyBytes()))
 	}
+
+	// A node heard but never added gets no ACK for a room post, and nothing of it is stored.
+	stranger := meshcore.NewLocalIdentityFromSeed([32]byte{0x77})
+	r.comp.Node().Peers().Insert(&node.Peer{Identity: stranger.Identity, Name: "Stranger", Type: "ROOM"})
+	secret, err := stranger.SharedSecret(self.Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := meshcore.NewTextMessage(stranger, self.Identity, post, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := msg.ToBytes()
+	r.modem.hear(t, &meshcore.Packet{Header: meshcore.MakeHeader(meshcore.RouteTypeDirect, meshcore.PayloadTypeTxtMsg, 0), Payload: payload})
+	dm[0]++ // the friend's ACK comes after the stranger's would have
+	if ack := hear(bob, dm); len(ack) != 6 {
+		t.Errorf("after a stranger's room post, sent ack % x, want only the friend's", ack)
+	}
+
+	// Joined, the same node's posts are taken without saving it as a contact.
+	joined := make(chan error, 1)
+	go func() {
+		_, err := r.comp.Repeaters().SendRoomLogin(hexOf(stranger.PublicKeyBytes()), "pw", 0, 5*time.Second)
+		joined <- err
+	}()
+	r.modem.next(t, notType(meshcore.PayloadTypeAnonReq))
+	enc, err := meshcore.EncryptThenMAC(secret, meshcore.BuildTaggedPlaintext(1700000002, meshcore.BuildLoginReply(meshcore.LoginReply{Permissions: 2}, [4]byte{1})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.modem.hear(t, &meshcore.Packet{
+		Header:  meshcore.MakeHeader(meshcore.RouteTypeDirect, meshcore.PayloadTypeResponse, 0),
+		Payload: append([]byte{self.PublicKey()[0], stranger.PublicKey()[0]}, enc...),
+	})
+	if err := <-joined; err != nil {
+		t.Fatal(err)
+	}
+	post[0]++
+	if ack := hear(stranger, post); !bytes.Equal(ack, hash(post, self.PublicKeyBytes())) {
+		t.Errorf("joined room's post ack = % x, want % x", ack, hash(post, self.PublicKeyBytes()))
+	}
 }
 
 // The app's status and telemetry requests carry the firmware's 9-byte body with its random tail (BaseChatMesh.cpp:690-698).

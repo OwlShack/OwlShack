@@ -479,9 +479,9 @@ existing `MessageGroup` sender rendering already handles that.
   silently truncated server-side.
 - **UI**: `CompanionDetailPage` shows a `RoomJoinBar` instead of the composer
   for an un-joined ROOM thread (password + save-to-contact switch → POST
-  `/rooms/{pubkey}/login`); saved password lives in contact metadata
-  `roomPassword`. The PATCH contact-metadata endpoint **replaces** the whole
-  blob — always GET + spread + PATCH (RoomJoinBar does). Read-only role
+  `/rooms/{pubkey}/login`); the saved password lives in contact metadata
+  `roomPassword`, which is write only: a read says just `roomPasswordSet`, and a
+  login uses it with `useSaved`. The PATCH merges, so send only what changes. Read-only role
   disables the composer. `/rooms/{pubkey}/session` returns the bare session
   or `{loggedIn:false}` (and `null` before any login — same presence-of-
   `pubkeyHex` derivation as repeaters).

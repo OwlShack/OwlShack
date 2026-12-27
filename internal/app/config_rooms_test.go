@@ -30,7 +30,7 @@ func importRooms(t *testing.T, st *store.Store, yaml string) *config.Config {
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := importConfigFile(t.Context(), st, path)
+	cfg, err := importConfigFile(t.Context(), st, path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
