@@ -3,7 +3,10 @@
 Notable changes per release. Dates are the tag date; unreleased work sits at the
 top until tagged.
 
-## Unreleased
+## v1.7.0 - 2026-12-27
+
+Baseline `v1.6.1`. Security fixes everyone should have, room servers, and MeshCore 1.19. Read
+Upgrading below first if you open OwlShack by a domain name or inside another page.
 
 ### Added
 
