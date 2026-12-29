@@ -3,7 +3,9 @@
 Notable changes per release. Dates are the tag date; unreleased work sits at the
 top until tagged.
 
-## Unreleased
+## v1.7.1 - 2026-12-30
+
+Baseline `v1.7.0`. Fixes OwlShack on Windows, where settings could not be saved.
 
 ### Fixed
 
