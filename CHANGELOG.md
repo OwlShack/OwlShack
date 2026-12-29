@@ -3,6 +3,18 @@
 Notable changes per release. Dates are the tag date; unreleased work sits at the
 top until tagged.
 
+## Unreleased
+
+### Fixed
+
+- **Saving settings works on Windows.** Every save showed "not supported by windows", and the
+  Settings page never saved a new port or radio setting.
+- **Setup picks a serial port your computer has.** It used to offer `/dev/ttyACM0` everywhere, which
+  no Windows computer has. With several ports to choose from, it asks you to pick one.
+- **When the radio won't connect, OwlShack says which port it tried and why.** The reason is on the
+  Radio page as well as in the log, and says so when the port opened but nothing answered.
+- **An openHop modem on a Windows COM port works.** The port was taken for a network address.
+
 ## v1.7.0 - 2026-12-27
 
 Baseline `v1.6.1`. Security fixes everyone should have, room servers, and MeshCore 1.19. Read

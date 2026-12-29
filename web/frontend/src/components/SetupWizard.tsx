@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { PATH_HASH_SIZE_OPTIONS, TextField, SelectField } from "@/components/ConfigFields";
-import { BACKEND_LABELS, backendFor, ConnectionFields, connectionSummary, modemTokenInput, savedTokenKept, useSerialPorts } from "@/components/ConnectionFields";
+import { BACKEND_LABELS, backendFor, ConnectionFields, connectionSummary, connectionTarget, modemTokenInput, savedTokenKept, setupConnection, useSerialPorts } from "@/components/ConnectionFields";
 import { RadioPresetSelect } from "@/components/RadioPresetSelect";
 import { PositionPicker } from "@/components/PositionPicker";
 import { toast } from "sonner";
@@ -87,9 +87,7 @@ export function SetupWizard({
   const [connectionType, setConnectionType] = useState(
     backendFor(settings.connection ?? ""),
   );
-  const [connection, setConnection] = useState(
-    settings.connection ?? "serial:///dev/ttyACM0",
-  );
+  const [pickedConnection, setConnection] = useState<string | null>(null);
   const [baudRate, setBaudRate] = useState(String(settings.baudRate ?? 115200));
   const [spiBoard, setSpiBoard] = useState(settings.spiBoard ?? "");
   const [modemToken, setModemToken] = useState("");
@@ -114,6 +112,8 @@ export function SetupWizard({
 
   const spi = connectionType === "spi";
   const ports = useSerialPorts(!spi);
+  const connection =
+    pickedConnection ?? setupConnection(settings.connection ?? "serial:///dev/ttyACM0", ports);
 
   useEffect(() => {
     configApi
@@ -123,7 +123,7 @@ export function SetupWizard({
   }, []);
 
   const radioValid =
-    connection.trim() !== "" &&
+    (spi || connectionTarget(connection).trim() !== "") &&
     // An SPI radio is driven by this process, so it cannot start without
     // knowing the board's wiring.
     (!spi || spiBoard !== "") &&

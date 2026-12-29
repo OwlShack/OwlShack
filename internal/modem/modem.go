@@ -185,6 +185,19 @@ func Setup(ctx context.Context, cfg *config.Config) (*State, error) {
 	return ms, nil
 }
 
+// connectError names the port or address tried, which the transport's own error may leave out.
+func connectError(what, addr string, err error) error {
+	return fmt.Errorf("could not connect to the %s on %s: %w", what, addr, err)
+}
+
+// noAnswer tells a modem that never replied from one that refused.
+func noAnswer(addr string, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s opened but nothing answered; check the board runs MeshCore's KISS modem firmware: %w", addr, err)
+	}
+	return err
+}
+
 // setupKiss connects to MeshCore firmware over KISS and configures its radio.
 func setupKiss(ctx context.Context, ms *State, cfg *config.Config, connScheme, connAddr string, radioConfig *hardware.RadioConfig) error {
 	var t hardware.Transport
@@ -219,20 +232,20 @@ func setupKiss(ctx context.Context, ms *State, cfg *config.Config, connScheme, c
 	defer connectCancel()
 
 	if err := kissModem.Connect(connectCtx); err != nil {
-		return fmt.Errorf("kiss connect: %w", err)
+		return connectError("KISS modem", connAddr, err)
 	}
 	ms.closers = append(ms.closers, kissModem)
 
 	// The firmware answers both with HW_RESP_OK whatever the values, so waiting proves the modem took them, not that they were valid.
 	if err := kissModem.SetRadioWait(connectCtx, radioConfig); err != nil {
 		ms.Close()
-		return fmt.Errorf("SET_RADIO: %w", err)
+		return noAnswer(connAddr, fmt.Errorf("SET_RADIO: %w", err))
 	}
 	slog.Info("SET_RADIO", "freq", *cfg.Freq, "bw", *cfg.Bw, "sf", *cfg.SF, "cr", *cfg.CR)
 
 	if err := kissModem.SetTxPowerWait(connectCtx, *cfg.TX); err != nil {
 		ms.Close()
-		return fmt.Errorf("SET_TX_POWER: %w", err)
+		return noAnswer(connAddr, fmt.Errorf("SET_TX_POWER: %w", err))
 	}
 	slog.Info("SET_TX_POWER", "tx", *cfg.TX)
 

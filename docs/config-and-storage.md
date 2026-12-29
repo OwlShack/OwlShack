@@ -175,7 +175,8 @@ radio/connection change still restarts everything (modem reconnect);
   KISS answers status queries, openHop its STATUS, and SPI has no board to ask),
   `lastRxSecs` is mesh traffic, and `lastTxSecs` is our own sends (a frame
   written to the modem, whatever the board then made of it; `txFailedInARow` and
-  `txFailingSecs` say whether sends are actually going out). Each is
+  `txFailingSecs` say whether sends are actually going out; `startError` is why
+  the radio is not running, `null` while it is). Each age is
   `null` rather than `0` when there is nothing to measure from, so "cannot say"
   is distinguishable from "just now". `database.writesDroppedLastSecs` is the
   database signal to threshold. The `WriteAsync` overflow is otherwise silent —

@@ -308,6 +308,8 @@ type MqttHealth struct {
 type RadioHealth struct {
 	Connected bool   `json:"connected"`
 	Transport string `json:"transport"`
+	// StartError is why the radio is not running; null while it is.
+	StartError *string `json:"startError"`
 
 	// Since the board last answered, or since it connected if it has not yet; null where this transport cannot be probed.
 	LastReplySecs *int64 `json:"lastReplySecs"`

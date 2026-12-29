@@ -399,3 +399,16 @@ func TestHealth_ReportsDiskFree(t *testing.T) {
 		t.Errorf("diskFreeBytes = %v, want the free space where the database lives", f)
 	}
 }
+
+func TestHealth_SaysWhyTheRadioIsDown(t *testing.T) {
+	t.Parallel()
+	b, act := newHealthBackend(t), &radioActivity{}
+	act.started(errors.New("could not connect to the KISS modem on COM5: busy"))
+	if got := b.health(time.Now(), act, nil).Radio.StartError; got == nil || !strings.Contains(*got, "COM5") {
+		t.Errorf("startError = %v, want the reason", got)
+	}
+	act.started(nil)
+	if got := b.health(time.Now(), act, nil).Radio.StartError; got != nil {
+		t.Errorf("startError = %q once the radio is up, want null", *got)
+	}
+}

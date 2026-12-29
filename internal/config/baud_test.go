@@ -13,7 +13,11 @@ func TestBaudRate_OpenhopSerialIs921600(t *testing.T) {
 		want       int
 	}{
 		{"openhop:///dev/ttyUSB0", 921600},
+		{"openhop://COM5", 921600},
+		{"openhop://com12", 921600},
 		{"openhop://192.168.1.5:5055", 115200},
+		{"openhop://com5:5055", 115200},
+		{"openhop://com5.lan:5055", 115200},
 		{"serial:///dev/ttyACM0", 115200},
 	} {
 		c := &Config{Connection: strPtr(tc.connection)}

@@ -2,9 +2,7 @@ package modem
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/OwlShack/OwlShack/internal/config"
@@ -18,7 +16,7 @@ func setupOpenhop(ctx context.Context, ms *State, cfg *config.Config, connAddr s
 	var token string
 	var dial openhop.Dialer
 	switch {
-	case strings.HasPrefix(connAddr, "/"):
+	case config.IsSerialPort(connAddr):
 		// Auth is a TCP-client concept; the firmware never asks a serial client for a token.
 		dial = openhop.SerialDialer(connAddr, *cfg.BaudRate)
 	default:
@@ -55,7 +53,7 @@ func setupOpenhop(ctx context.Context, ms *State, cfg *config.Config, connAddr s
 	defer cancel()
 	if err := m.Connect(connectCtx); err != nil {
 		m.Close()
-		return fmt.Errorf("openhop connect: %w", err)
+		return connectError("openHop Modem", connAddr, err)
 	}
 	ms.closers = append(ms.closers, m)
 

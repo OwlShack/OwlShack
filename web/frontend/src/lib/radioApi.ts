@@ -44,6 +44,14 @@ export async function fetchRadioStatus(): Promise<RadioStatus | null> {
   return (await res.json()) as RadioStatus;
 }
 
+// fetchRadioStartError is why the radio isn't running, or null when it is or the reason is unknown.
+export async function fetchRadioStartError(): Promise<string | null> {
+  const res = await fetch("/api/health");
+  if (!res.ok) return null;
+  const health = (await res.json()) as { radio?: { startError?: string | null } };
+  return health.radio?.startError ?? null;
+}
+
 export async function resetModem(): Promise<void> {
   const res = await fetch("/api/radio/reset", { method: "POST" });
   if (!res.ok) {
