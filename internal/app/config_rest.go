@@ -93,6 +93,9 @@ func (b *backend) SaveSettings(ctx context.Context, in api.SettingsInput) error 
 			if scheme, _, ok := config.ParseConnection(strDeref(conn)); ok && scheme != "serial" && scheme != "tcp" {
 				ct = scheme
 			}
+			if scheme, addr, ok := config.ParseConnection(strDeref(conn)); ok && scheme != "spi" && strings.TrimSpace(addr) == "" {
+				return api.Invalid(errors.New("choose the radio's serial port or enter its address"))
+			}
 			// SetupComplete changes only when explicitly provided, so a radio edit never re-opens the wizard.
 			setup := rows.settings.SetupComplete
 			if in.SetupComplete != nil {

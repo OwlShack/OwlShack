@@ -133,3 +133,24 @@ func TestSaveEmbedSites(t *testing.T) {
 		t.Errorf("stored %v, %v, want %v", got, err, sites)
 	}
 }
+
+func TestSaveSettings_RefusesABlankPort(t *testing.T) {
+	b, st := regionBackend(t)
+	before, err := st.Settings.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	days := 7
+	for _, conn := range []string{"serial://", "serial:// ", "tcp://", "openhop://"} {
+		if err := b.SaveSettings(t.Context(), api.SettingsInput{Connection: &conn, PacketRetentionDays: &days}); err == nil {
+			t.Errorf("%q was saved", conn)
+		}
+	}
+	after, err := st.Settings.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strDeref(after.Connection) != strDeref(before.Connection) {
+		t.Errorf("connection became %q", strDeref(after.Connection))
+	}
+}
