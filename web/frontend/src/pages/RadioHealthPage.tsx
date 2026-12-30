@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Antenna, RotateCcw, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/PageHeader";
 import { SectionTitle } from "@/components/SectionTitle";
@@ -7,7 +8,7 @@ import { StatTile } from "@/components/NodeStatTiles";
 import { HeaderButton } from "@/components/HeaderButton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { batteryBand, type Band } from "@/lib/metrics";
-import { fetchRadioStatus, resetModem, type RadioStatus } from "@/lib/radioApi";
+import { fetchRadioStartError, fetchRadioStatus, resetModem, type RadioStatus } from "@/lib/radioApi";
 
 const POLL_MS = 5000;
 
@@ -52,6 +53,7 @@ function txVerdict(s: RadioStatus): { band: Band; text: string } {
 
 export function RadioHealthPage() {
   const [status, setStatus] = useState<RadioStatus | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -64,7 +66,11 @@ export function RadioHealthPage() {
       inFlight = true;
       try {
         const s = await fetchRadioStatus();
-        if (live) setStatus(s);
+        const why = s ? null : await fetchRadioStartError();
+        if (live) {
+          setStatus(s);
+          setStartError(why);
+        }
       } catch {
         if (live) setStatus(null);
       } finally {
@@ -109,8 +115,17 @@ export function RadioHealthPage() {
       <div className="flex flex-col gap-4">
         <PageHeader eyebrow="Diagnostics" title="Radio" />
         <div className="bg-card border border-border rounded-md px-4 py-6 text-sm text-muted-foreground">
-          The modem is not connected, so it has no counters to report. This is what a failed
-          reconnect looks like — check the log for <span className="font-mono">modem reconnect attempt failed</span>.
+          <p>The radio is not connected. OwlShack keeps trying.</p>
+          {startError ? (
+            <p className="mt-2 font-mono text-xs text-warning wrap-anywhere">{startError}</p>
+          ) : null}
+          <p className="mt-2">
+            Check its port or address in{" "}
+            <Link to="/settings" className="text-primary hover:underline">
+              Settings
+            </Link>
+            .
+          </p>
         </div>
       </div>
     );

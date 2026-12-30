@@ -25,6 +25,7 @@ const TRANSPORTS = [
 const SPI_PORTS = ["SPI0.0", "SPI0.1", "SPI1.0", "SPI1.1", "SPI1.2"];
 
 const DEFAULT_SERIAL = "/dev/ttyACM0";
+const SERIAL_PORT = /^(\/|COM\d+$)/i;
 const KISS_BAUD = "115200";
 // openHop firmware runs its serial link at this rate on every board, and at no other.
 const OPENHOP_BAUD = "921600";
@@ -67,6 +68,14 @@ export function useSerialPorts(enabled: boolean): SerialPort[] {
   return ports;
 }
 
+// setupConnection swaps a default port this host doesn't have for its only one, or for none when there are several to choose from.
+export function setupConnection(connection: string, ports: SerialPort[]): string {
+  const target = connectionTarget(connection);
+  if (connectionScheme(connection) !== "serial" || ports.length === 0) return connection;
+  if (ports.some((p) => p.path === target || p.device === target)) return connection;
+  return `serial://${ports.length === 1 ? ports[0].path : ""}`;
+}
+
 // savedTokenKept reports whether the stored openHop token still applies: it never follows a change of address.
 export function savedTokenKept(tokenSet: boolean, connection: string, savedConnection: string | null): boolean {
   return tokenSet && connection.trim() === (savedConnection ?? "");
@@ -107,7 +116,7 @@ export function connectionSummary(
   }
 
   if (connectionType === "openhop") {
-    if (target.startsWith("/")) {
+    if (SERIAL_PORT.test(target)) {
       return [
         { label: "Radio backend", value: "openHop Modem over serial" },
         { label: "Device", value: target || "-" },
@@ -144,6 +153,7 @@ export function connectionSummary(
 function serialHint(ports: SerialPort[], target: string): string {
   const chosen = ports.find((p) => p.path === target);
   if (chosen?.stable) return `stored as ${chosen.path}, which survives a replug`;
+  if (target !== "" && !chosen) return `this host can't see ${target} right now; pick another or plug it in`;
   return "serial devices this host can see right now";
 }
 
@@ -183,7 +193,7 @@ export function ConnectionFields({
   const transport = spi
     ? "spi"
     : openhop
-      ? target.startsWith("/")
+      ? SERIAL_PORT.test(target)
         ? "serial"
         : "tcp"
       : connectionScheme(connection);
@@ -321,10 +331,13 @@ export function ConnectionFields({
                 <SelectField
                   label="Device"
                   value={target}
-                  options={ports.map((p) => ({
-                    value: p.path,
-                    label: p.label ? `${p.label} · ${p.device}` : p.device,
-                  }))}
+                  options={[
+                    ...(target === "" ? [{ value: "", label: "Choose a port" }] : []),
+                    ...ports.map((p) => ({
+                      value: p.path,
+                      label: p.label ? `${p.label} · ${p.device}` : p.device,
+                    })),
+                  ]}
                   onChange={(v) => setTarget(v)}
                   hint={serialHint(ports, target)}
                 />
@@ -333,7 +346,7 @@ export function ConnectionFields({
                   label="Device"
                   value={target}
                   onChange={(v) => setTarget(v)}
-                  placeholder={DEFAULT_SERIAL}
+                  placeholder={`${DEFAULT_SERIAL} or COM5`}
                   hint="No serial devices detected. Plug the modem in, or type its path."
                 />
               )}

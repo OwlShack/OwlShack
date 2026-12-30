@@ -126,10 +126,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 	// and the send non-blocking, so a reset while one is already running is a no-op rather than a queue.
 	resetModem := func() {
 		slog.Warn("modem reset requested")
-		select {
-		case reconnectCh <- struct{}{}:
-		default:
-		}
+		signalOnce(reconnectCh)
 	}
 
 	// Not fatal: a KISS node never consults it, and an SPI node naming a board it
@@ -139,12 +136,11 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 	}
 
 	srv := api.NewServer(db, web.Assets(), slog.Default())
+	// Not a SIGHUP to ourselves: Windows cannot send one.
+	reloadCh := make(chan struct{}, 1)
 	reload := func() error {
-		p, err := os.FindProcess(os.Getpid())
-		if err != nil {
-			return err
-		}
-		return p.Signal(syscall.SIGHUP)
+		signalOnce(reloadCh)
+		return nil
 	}
 
 	listenAddr := defaultListenAddr
@@ -307,7 +303,7 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 			return
 		}
 		retryTimer = time.After(retryDelay)
-		slog.Warn("radio unavailable, retrying", "error", err, "retryIn", retryDelay)
+		slog.Warn("radio unavailable, retrying; its connection is set in Settings", "error", err, "retryIn", retryDelay)
 		retryDelay = min(retryDelay*2, maxRetryDelay)
 	}
 
@@ -331,7 +327,11 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 			return fmt.Errorf("web server on %s: %w", listenAddr, err)
 
 		case <-sighup:
-			slog.Info("SIGHUP received, reloading config...")
+			slog.Info("SIGHUP received")
+			signalOnce(reloadCh)
+
+		case <-reloadCh:
+			slog.Info("reloading config...")
 
 			newCfg, err := loadConfigFromDB(ctx, db)
 			if err != nil {
@@ -423,6 +423,14 @@ func Run(ctx context.Context, importPath string, verbosity int) error {
 				radioUp(err)
 			}
 		}
+	}
+}
+
+// signalOnce wakes ch's reader; a wake-up already waiting covers this one too.
+func signalOnce(ch chan<- struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
 	}
 }
 

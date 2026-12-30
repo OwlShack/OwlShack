@@ -141,6 +141,7 @@ func (b *backend) health(now time.Time, act *radioActivity, brokers []api.MqttBr
 	var startErr error
 	if p := act.startErr.Load(); p != nil {
 		startErr = *p
+		info.Radio.StartError = new(startErr.Error())
 	}
 	info.Problems = append(info.Problems, radioProblems(info.Radio, startErr)...)
 	if len(b.companions) == 0 && b.repeater == nil && len(b.rooms.running) == 0 {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -108,7 +109,14 @@ func ParseConnection(conn string) (scheme, addr string, ok bool) {
 // OpenhopSerial reports whether conn drives an openHop modem over serial, whose firmware runs the link at openhop.DefaultBaudRate only.
 func OpenhopSerial(conn string) bool {
 	scheme, addr, _ := ParseConnection(conn)
-	return scheme == "openhop" && strings.HasPrefix(addr, "/")
+	return scheme == "openhop" && IsSerialPort(addr)
+}
+
+var comPort = regexp.MustCompile(`(?i)^COM[0-9]+$`)
+
+// IsSerialPort tells a serial port, a path or a Windows COM port, from a network address.
+func IsSerialPort(addr string) bool {
+	return strings.HasPrefix(addr, "/") || comPort.MatchString(addr)
 }
 
 // Validate checks field ranges; nil pointers mean "use default" and are skipped.
